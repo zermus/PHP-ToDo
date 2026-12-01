@@ -10,6 +10,7 @@ use App\Database;
 use App\View;
 use App\Verification;
 use PDO;
+use PDOException;
 
 final class AdminController
 {
@@ -25,15 +26,14 @@ final class AdminController
 
         $users = $pdo->query('SELECT id, name, username, role, timezone, email_verified FROM users ORDER BY name')->fetchAll();
 
-        $memberships = $pdo->prepare(
-            'SELECT g.id, g.name FROM user_groups g
-             INNER JOIN group_memberships m ON g.id = m.group_id
-             WHERE m.user_id = ? ORDER BY g.name'
-        );
+        $superAdminGroups = $this->superAdminGroupIds($pdo);
+        $memberships = $pdo->query('SELECT m.user_id, g.id, g.name FROM user_groups g
+            INNER JOIN group_memberships m ON g.id = m.group_id ORDER BY g.name');
         $userGroups = [];
-        foreach ($users as $row) {
-            $memberships->execute([(int) $row['id']]);
-            $userGroups[(int) $row['id']] = $memberships->fetchAll();
+        foreach ($memberships as $membership) {
+            if ($isSuperAdmin || !in_array((int) $membership['id'], $superAdminGroups, true)) {
+                $userGroups[$membership['user_id']][] = $membership;
+            }
         }
 
         echo View::render('admin/users', [
@@ -45,7 +45,7 @@ final class AdminController
             'users'               => $users,
             'groups'              => $this->visibleGroups($pdo, $isSuperAdmin),
             'userGroups'          => $userGroups,
-            'superAdminGroups'    => $this->superAdminGroupIds($pdo),
+            'superAdminGroups'    => $superAdminGroups,
         ]);
     }
 
@@ -91,10 +91,16 @@ final class AdminController
                     && $this->canManageGroup($pdo, $isSuperAdmin, $groupId)
                     && ($isSuperAdmin || !$this->isSuperAdminUser($pdo, $targetId))
                 ) {
-                    $pdo->prepare('INSERT INTO group_memberships (user_id, group_id) VALUES (?, ?)
-                                   ON DUPLICATE KEY UPDATE group_id = VALUES(group_id)')
-                        ->execute([$targetId, $groupId]);
-                    flash('User assigned to group successfully.');
+                    try {
+                        $pdo->prepare('INSERT INTO group_memberships (user_id, group_id) VALUES (?, ?)
+                            ON DUPLICATE KEY UPDATE group_id = VALUES(group_id)')->execute([$targetId, $groupId]);
+                        flash('User assigned to group successfully.');
+                    } catch (PDOException $error) {
+                        if ($error->getCode() !== '23000') {
+                            throw $error;
+                        }
+                        flash('Could not assign user to that group.', 'error');
+                    }
                 } else {
                     flash('Could not assign user to that group.', 'error');
                 }
@@ -136,6 +142,11 @@ final class AdminController
     {
         $targetId = (int) ($_POST['user_id'] ?? 0);
         if ($targetId <= 0) {
+            return;
+        }
+
+        if ($targetId === (int) $actor['id'] && in_array($action, ['delete_user', 'demote_user'], true)) {
+            flash('You cannot delete or demote your own account.', 'error');
             return;
         }
 

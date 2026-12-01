@@ -63,13 +63,15 @@ final class Migrator
 
     public function setVersion(int $version): void
     {
+        if (!$this->indexExists('settings', 'uq_settings_name')) {
+            $update = $this->pdo->prepare("UPDATE settings SET value = ? WHERE name = 'schema_version'");
+            $update->execute([(string) $version]);
+            if ($update->rowCount() > 0 || $this->pdo->query("SELECT 1 FROM settings WHERE name = 'schema_version'")->fetchColumn()) {
+                return;
+            }
+        }
         $this->pdo->prepare("INSERT INTO settings (name, value) VALUES ('schema_version', ?)
             ON DUPLICATE KEY UPDATE value = VALUES(value)")->execute([(string) $version]);
-        // Before migration 5 the upsert has no unique key; retain only the newest row.
-        if ($version < 5 && !$this->indexExists('settings', 'uq_settings_name')) {
-            $this->pdo->exec("DELETE older FROM settings older INNER JOIN settings newer
-                ON older.name = newer.name AND older.id < newer.id WHERE older.name = 'schema_version'");
-        }
     }
 
     /**

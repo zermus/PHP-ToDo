@@ -82,7 +82,9 @@ server {
     root /var/www/php-todo/public;
     index index.php;
     location / { try_files $uri $uri/ /index.php?$query_string; }
+    location ~ /\. { deny all; }
     location ~ \.php$ {
+        try_files $uri =404;
         include fastcgi_params;
         fastcgi_pass unix:/run/php-fpm/www.sock;
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
@@ -96,6 +98,11 @@ rewrites requests into `public/` and denies access to `src/`, `templates/`,
 `migrations/`, `vendor/`, `bin/`, and `config.php`. This requires Apache with
 `mod_rewrite`. **Do not deploy flat on Nginx** — the `.htaccess` protections do
 not apply there; use the `public/`-as-root layout instead.
+
+Keep `var/` private and accessible to the web and cron processes. The test-only
+log transport writes sensitive links to `var/mail.log` by default. Remove or
+protect any legacy `mail.log`. Configure access logs to omit token query strings.
+Email verification and address changes require confirmation after opening the link.
 
 ## Reminder cron
 
@@ -129,8 +136,8 @@ Set `mail.transport` in `config.php`:
 4. Behind a reverse proxy, set `trusted_proxies` to its exact IP addresses
    (or `$trusted_proxies` in a legacy config). Proxies must overwrite forwarded
    headers rather than relay client values.
-5. Run `install.php`, enter and confirm the setup key, then click **Upgrade
-   Database** to apply schema 4. The installer detects the existing installation
+5. Run `install.php`, enter the setup key, then click **Upgrade
+   Database** to apply schema 5. The installer detects the existing installation
    and shows an **Upgrade** button instead of the install form; it never exposes
    admin creation on an existing database. Migrations run in order and the schema
    version is recorded. Only schema-1 (0.96) upgrades offer optional, initially unchecked cleanup of leftover files from

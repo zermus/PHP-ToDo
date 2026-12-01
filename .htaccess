@@ -2,6 +2,15 @@
 # Used when the app is extracted directly into a web root. If your document
 # root points at public/ instead, this file is never consulted.
 
+Options -Indexes
+
+<FilesMatch "(?i)(^\.|\.(log|sh|md)$|^dev-router\.php$)">
+    Require all denied
+</FilesMatch>
+<If "%{REQUEST_URI} =~ m#/(?:\.[^/]+|tests|src|templates|migrations|bin|releases|var|tests|\.git)(?:/|$)# || %{REQUEST_URI} =~ m#(?<!/assets)/vendor(?:/|$)#">
+    Require all denied
+</If>
+
 # Never serve application internals or the config file.
 <Files "config.php">
     Require all denied
@@ -20,7 +29,7 @@
     RewriteEngine On
 
     # Deny direct access to internal directories.
-    RewriteRule ^(src|templates|migrations|vendor|bin|releases|var)(/|$) - [F,L]
+    RewriteRule ^(src|templates|migrations|vendor|bin|releases|var|tests|\.git)(/|$) - [F,L]
 
     # Requests already targeting public/ pass through (public/.htaccess takes over).
     RewriteRule ^public/ - [L]

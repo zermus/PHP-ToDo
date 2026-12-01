@@ -36,10 +36,16 @@ final class View
             throw new \RuntimeException("Template not found: {$template}");
         }
 
-        extract($data, EXTR_SKIP);
+        $render = static function (string $__file, array $__data): void {
+            extract($__data, EXTR_SKIP);
+            require $__file;
+        };
         ob_start();
-        require $file;
-
-        return (string) ob_get_clean();
+        try {
+            $render($file, $data);
+            return (string) ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
     }
 }
