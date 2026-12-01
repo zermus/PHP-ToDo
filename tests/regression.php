@@ -165,8 +165,14 @@ if (!in_array('--database', $argv, true)) {
 }
 check($pdo->query('SHOW TABLES')->fetchAll() === [], 'database is empty before destructive fixtures');
 $installConfig = tempnam($runtime, 'installer-');
+$parts = [];
+foreach (explode(';', substr(getenv('DB_DSN'), strlen('mysql:'))) as $entry) {
+    [$key, $value] = array_pad(explode('=', $entry, 2), 2, null);
+    $parts[$key] = $value;
+}
+$installHost = isset($parts['unix_socket']) ? 'localhost;unix_socket=' . $parts['unix_socket'] : ($parts['host'] ?? 'localhost');
 file_put_contents($installConfig, '<?php return ' . var_export([
-    'db' => ['host' => getenv('DB_HOST'), 'port' => getenv('DB_PORT'), 'name' => getenv('DB_NAME'),
+    'db' => ['host' => $installHost, 'port' => $parts['port'] ?? 3306, 'name' => $parts['dbname'],
         'user' => getenv('DB_USER'), 'pass' => getenv('DB_PASSWORD')],
     'setup_key' => 'local-fixture', 'mail' => ['transport' => 'log', 'log_path' => $runtime . '/mail.log'],
 ], true) . ';');
@@ -244,6 +250,18 @@ check($pdo->query("SELECT reset_token FROM users WHERE id={$id}")->fetchColumn()
     && $pdo->query("SELECT reset_token_expiry FROM users WHERE id={$id}")->fetchColumn() === $expiry
     && $pdo->query("SELECT reset_token FROM users WHERE username='admin'")->fetchColumn() === null, 'concurrent migration hashes once and preserves expiry and NULL');
 $pdo->exec("UPDATE users SET email_verified=0, new_email='changed@example.test' WHERE id={$id}");
+$changedToken = hash('sha256', 'replacement fixture');
+check(str_contains(action(AuthController::class . ':verifyEmailForm', [], [], ['get' => ['token' => $raw]])['body'], 'Confirm Email'), 'verification GET displays confirmation');
+check(str_contains(action(SettingsController::class . ':verifyNewEmailForm', [], [], ['get' => ['token' => $raw]])['body'], 'Confirm Email'), 'email-change GET displays confirmation');
+check(action(AuthController::class . ':verifyEmail', ['token' => $raw], [], ['no_csrf' => true])['status'] === 403, 'verification confirmation requires CSRF');
+check(action(SettingsController::class . ':verifyNewEmail', ['token' => $raw], [], ['no_csrf' => true])['status'] === 403, 'email-change confirmation requires CSRF');
+$pdo->prepare('UPDATE users SET verification_token = ?, new_email_token = ?, reset_token = ? WHERE id = ?')
+    ->execute([$changedToken, $changedToken, $changedToken, $id]);
+check(str_contains(action(AuthController::class . ':verifyEmail', ['token' => $raw])['body'], 'already been used'), 'superseded verification token refused');
+check(str_contains(action(SettingsController::class . ':verifyNewEmail', ['token' => $raw])['body'], 'invalid or has expired'), 'superseded email change token refused');
+check(str_contains(action(AuthController::class . ':resetPassword', ['token' => $raw, 'password' => 'Resetpass1 ', 'confirmPassword' => 'Resetpass1 '])['body'], 'Invalid or expired'), 'superseded reset token refused');
+$pdo->prepare('UPDATE users SET verification_token = ?, new_email_token = ?, reset_token = ? WHERE id = ?')
+    ->execute([hash('sha256', $raw), hash('sha256', $raw), hash('sha256', $raw), $id]);
 check(str_contains(action(AuthController::class . ':verifyEmail', ['token' => $raw])['body'], 'successfully verified'), 'pre-upgrade verification link works');
 check(str_contains(action(AuthController::class . ':verifyEmail', ['token' => $raw])['body'], 'already been used'), 'verification link single-use');
 check(str_contains(action(SettingsController::class . ':verifyNewEmail', ['token' => $raw])['body'], 'updated successfully'), 'pre-upgrade email change works');
