@@ -10,7 +10,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     function post(url, params, onSuccess, onError) {
         params.csrf_token = csrfToken;
-        fetch(url, {
+        return fetch(url, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
@@ -18,41 +18,42 @@ document.addEventListener('DOMContentLoaded', function () {
             },
             body: new URLSearchParams(params).toString()
         })
-            .then(function (response) { return response.json(); })
-            .then(function (data) {
-                if (data.success) {
+            .then(async function (response) {
+                var data = await response.json();
+                if (response.ok && data.success) {
                     onSuccess(data);
                 } else {
                     onError(data.error || 'Request failed.');
                 }
             })
-            .catch(function (error) {
-                console.error('Error:', error);
-                onError('Network error.');
+            .catch(function () {
+                onError('Unable to contact the server or read its response.');
             });
     }
 
     page.addEventListener('click', function (event) {
         var taskButton = event.target.closest('.complete-task');
-        if (taskButton) {
+        if (taskButton && !taskButton.disabled) {
+            taskButton.disabled = true;
             var taskId = taskButton.dataset.taskId;
             var taskElement = document.getElementById('task-' + taskId);
             var wasCompleted = taskElement.classList.contains('task-completed');
 
-            post(page.dataset.completeUrl, { task_id: taskId }, function (data) {
+            post(page.dataset.completeUrl, { task_id: taskId, completed: wasCompleted ? 0 : 1 }, function (data) {
                 var isCompleted = data.newState === 1;
                 taskElement.classList.toggle('task-completed', isCompleted);
                 taskButton.textContent = isCompleted ? 'Uncomplete Task' : 'Complete Task';
             }, function (error) {
                 taskElement.classList.toggle('task-completed', wasCompleted);
                 alert('Error: ' + error);
-            });
+            }).finally(function () { taskButton.disabled = false; });
 
             return;
         }
 
         var itemButton = event.target.closest('.complete-checklist-item');
-        if (itemButton) {
+        if (itemButton && !itemButton.disabled) {
+            itemButton.disabled = true;
             var itemId = itemButton.dataset.itemId;
             var itemElement = document.getElementById('item-' + itemId);
             var isCompleted = !itemElement.classList.contains('completed');
@@ -62,7 +63,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 itemButton.textContent = isCompleted ? 'Uncomplete' : 'Complete';
             }, function (error) {
                 alert('Error: ' + error);
-            });
+            }).finally(function () { itemButton.disabled = false; });
         }
     });
 });

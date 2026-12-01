@@ -17,6 +17,7 @@ return [
     // MySQL / MariaDB connection.
     'db' => [
         'host' => 'localhost',
+        'port' => 3306, // Use 127.0.0.1 for TCP rather than a local socket.
         'name' => 'tododbname',
         'user' => 'tododbuser',
         'pass' => 'tododbpassword',
@@ -38,12 +39,13 @@ return [
         'smtp' => [
             'host'       => 'smtp.your.website.com',
             'port'       => 587,
+            'timeout'    => 15, // seconds
             'username'   => '',
             'password'   => '',
             'encryption' => 'tls',   // 'tls', 'ssl', or 'none'
         ],
 
         // Only used when transport is 'log'.
-        'log_path' => __DIR__ . '/mail.log',
+        'log_path' => __DIR__ . '/var/mail.log',
     ],
 ];

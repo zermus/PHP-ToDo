@@ -7,6 +7,14 @@ document.addEventListener('DOMContentLoaded', function () {
         return;
     }
 
+    var Clipboard = Quill.import('modules/clipboard');
+    class SanitizedClipboard extends Clipboard {
+        convert(input, formats) {
+            return super.convert({ html: DOMPurify.sanitize(input.html || ''), text: input.text }, formats);
+        }
+    }
+    Quill.register('modules/clipboard', SanitizedClipboard, true);
+
     var quill = new Quill('#editor', {
         theme: 'snow',
         modules: {
@@ -28,7 +36,23 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     form.addEventListener('submit', function () {
-        var html = quill.root.innerHTML;
+        var contents = quill.root.cloneNode(true);
+        // Quill 2 uses data-list on each item, even for unordered lists.
+        contents.querySelectorAll('ol').forEach(function (list) {
+            var current;
+            Array.from(list.children).forEach(function (item) {
+                var tag = item.dataset.list === 'bullet' ? 'UL' : 'OL';
+                if (!current || current.tagName !== tag) {
+                    current = document.createElement(tag);
+                    list.before(current);
+                }
+                item.querySelectorAll('.ql-ui').forEach(function (ui) { ui.remove(); });
+                item.removeAttribute('data-list');
+                current.appendChild(item);
+            });
+            list.remove();
+        });
+        var html = contents.innerHTML;
         document.getElementById('taskDetails').value = DOMPurify.sanitize(html);
     });
 

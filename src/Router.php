@@ -71,19 +71,31 @@ final class Router
         $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
         $path = $this->currentPath();
 
-        $handler = $this->routes[$method][$path] ?? null;
-
-        if ($handler === null) {
-            http_response_code(404);
-            echo View::render('error', [
-                'title'   => 'Not Found',
-                'heading' => '404 – Page Not Found',
-                'message' => 'The page you requested does not exist.',
-            ]);
-
+        $handler = $this->routes[$method][$path] ?? ($method === 'HEAD' ? ($this->routes['GET'][$path] ?? null) : null);
+        if ($handler !== null) {
+            $handler();
             return;
         }
 
-        $handler();
+        $allowed = [];
+        foreach ($this->routes as $verb => $routes) {
+            if (isset($routes[$path])) {
+                $allowed[] = $verb;
+            }
+        }
+        if (in_array('GET', $allowed, true) && !in_array('HEAD', $allowed, true)) {
+            $allowed[] = 'HEAD';
+        }
+        if ($allowed !== []) {
+            http_response_code(405);
+            header('Allow: ' . implode(', ', $allowed));
+        } else {
+            http_response_code(404);
+        }
+        echo View::render('error', [
+            'title' => $allowed ? 'Method Not Allowed' : 'Not Found',
+            'heading' => $allowed ? '405 – Method Not Allowed' : '404 – Page Not Found',
+            'message' => $allowed ? 'This HTTP method is not supported for this page.' : 'The page you requested does not exist.',
+        ]);
     }
 }

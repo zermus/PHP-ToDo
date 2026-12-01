@@ -8,7 +8,9 @@ use App\Auth;
 use App\Csrf;
 use App\Database;
 use App\Mailer;
+use App\RateLimiter;
 use App\View;
+use PDOException;
 
 final class SettingsController
 {
@@ -62,8 +64,13 @@ final class SettingsController
         }
         $emailChanged = $newEmail !== '' && strcasecmp($newEmail, (string) $user['email']) !== 0;
         if ($emailChanged || $newPassword !== '') {
-            if ($currentPassword === '' || !password_verify($currentPassword, (string) $user['password'])) {
+            if (!RateLimiter::record('settings', (string) $userId)) {
+                http_response_code(429);
+                $errors[] = 'Too many sensitive settings changes. Try again later.';
+            } elseif ($currentPassword === '' || !password_verify($currentPassword, (string) $user['password'])) {
                 $errors[] = 'Current password is incorrect.';
+            } elseif ($newPassword !== '' && $newPassword !== input_password('verifyPassword')) {
+                $errors[] = 'New passwords do not match.';
             } elseif (strlen($newPassword) > 72) {
                 $errors[] = 'Password must not exceed 72 bytes.';
             } elseif ($newPassword !== '' && !password_meets_policy($newPassword)) {
@@ -100,7 +107,7 @@ final class SettingsController
                 ->execute([$newEmail, hash('sha256', $token), $userId]);
 
             $link = url('/settings/verify-new-email?token=' . $token);
-            Mailer::send(
+            $sent = Mailer::send(
                 $newEmail,
                 (string) $user['name'],
                 'Verify Your New Email Address',
@@ -109,17 +116,24 @@ final class SettingsController
                 . "The link is valid for 24 hours. If you did not request this, you can "
                 . "ignore this email.\n\nThank you!"
             );
-            Mailer::send(
-                (string) $user['email'],
-                (string) $user['name'],
-                'Email Change Requested',
-                "Hello {$user['name']},\n\nA request was made to change your To-Do App email "
-                . "address to {$newEmail}. A verification link has been sent to that address.\n\n"
-                . "If you did not request this, please change your password immediately."
-            );
+            if (!$sent) {
+                $pdo->prepare('UPDATE users SET new_email = NULL, new_email_token = NULL,
+                    new_email_token_expiry = NULL WHERE id = ? AND new_email_token = ?')
+                    ->execute([$userId, hash('sha256', $token)]);
+                $errors[] = 'The verification email could not be sent. Your email address was not changed.';
+            } else {
+                Mailer::send(
+                    (string) $user['email'],
+                    (string) $user['name'],
+                    'Email Change Requested',
+                    "Hello {$user['name']},\n\nA request was made to change your To-Do App email "
+                    . "address to {$newEmail}. A verification link has been sent to that address.\n\n"
+                    . "If you did not request this, please change your password immediately."
+                );
 
-            $successes[] = "A verification email has been sent to {$newEmail}. "
-                . 'The change takes effect once you confirm it there.';
+                $successes[] = "A verification email has been sent to {$newEmail}. "
+                    . 'The change takes effect once you confirm it there.';
+            }
         }
 
         // --- Password change ----------------------------------------------
@@ -131,6 +145,7 @@ final class SettingsController
             Auth::login($user, false);
             // Sign out remembered sessions elsewhere.
             $pdo->prepare('DELETE FROM user_remember_tokens WHERE user_id = ?')->execute([$userId]);
+            Auth::clearRememberCookie();
             $successes[] = 'Password updated successfully.';
         }
 
@@ -151,42 +166,56 @@ final class SettingsController
         $this->render($user, $errors, $successes);
     }
 
-    public function verifyNewEmail(): void
+    public function verifyNewEmailForm(): void
     {
         $token = input_string('token', $_GET);
-        $pdo = Database::pdo();
+        if ($this->userForNewEmailToken($token)) {
+            echo View::render('auth/confirm_email', ['title' => 'Email Change',
+                'path' => '/settings/verify-new-email', 'token' => $token]);
+            return;
+        }
+        $this->emailChangeResult(false, 'This email change link is invalid or has expired.');
+    }
 
-        $success = false;
-        $message = 'This email change link is invalid or has expired.';
-
-        if ($token !== '') {
-            $stmt = $pdo->prepare(
-                'SELECT id, new_email FROM users
-                 WHERE new_email_token = ? AND new_email IS NOT NULL
-                   AND new_email_token_expiry > NOW()'
-            );
-            $stmt->execute([hash('sha256', $token)]);
-            $row = $stmt->fetch();
-
-            if ($row) {
-                $inUse = $pdo->prepare('SELECT COUNT(*) FROM users WHERE email = ? AND id != ?');
-                $inUse->execute([$row['new_email'], $row['id']]);
-
-                if ((int) $inUse->fetchColumn() > 0) {
-                    $message = 'That email address is now in use by another account.';
-                    $pdo->prepare('UPDATE users SET new_email = NULL, new_email_token = NULL,
-                                   new_email_token_expiry = NULL WHERE id = ?')
-                        ->execute([$row['id']]);
-                } else {
-                    $pdo->prepare('UPDATE users SET email = ?, new_email = NULL, new_email_token = NULL,
-                                   new_email_token_expiry = NULL WHERE id = ?')
-                        ->execute([$row['new_email'], $row['id']]);
-                    $success = true;
-                    $message = 'Your email address has been updated successfully.';
+    public function verifyNewEmail(): void
+    {
+        Csrf::require();
+        $token = input_string('token');
+        $row = $this->userForNewEmailToken($token);
+        if ($row) {
+            $update = Database::pdo()->prepare('UPDATE users SET email = ?, new_email = NULL,
+                new_email_token = NULL, new_email_token_expiry = NULL
+                WHERE id = ? AND new_email_token = ? AND new_email = ? AND new_email_token_expiry > NOW()');
+            try {
+                $update->execute([$row['new_email'], $row['id'], hash('sha256', $token), $row['new_email']]);
+                if ($update->rowCount() === 1) {
+                    $this->emailChangeResult(true, 'Your email address has been updated successfully.');
+                    return;
                 }
+            } catch (PDOException $error) {
+                if ($error->getCode() !== '23000') {
+                    throw $error;
+                }
+                $this->emailChangeResult(false, 'That email address is now in use by another account.');
+                return;
             }
         }
+        $this->emailChangeResult(false, 'This email change link is invalid or has expired.');
+    }
 
+    private function userForNewEmailToken(string $token): array|false
+    {
+        if ($token === '') {
+            return false;
+        }
+        $stmt = Database::pdo()->prepare('SELECT id, new_email FROM users WHERE new_email_token = ?
+            AND new_email IS NOT NULL AND new_email_token_expiry > NOW()');
+        $stmt->execute([hash('sha256', $token)]);
+        return $stmt->fetch();
+    }
+
+    private function emailChangeResult(bool $success, string $message): void
+    {
         echo View::render('auth/message', [
             'title'   => 'Email Change',
             'success' => $success,

@@ -11,6 +11,7 @@ use App\Mailer;
 use App\RateLimiter;
 use App\View;
 use App\Verification;
+use PDOException;
 
 final class AuthController
 {
@@ -37,15 +38,14 @@ final class AuthController
         $password = input_password('password');
         $remember = !empty($_POST['rememberMe']);
 
-        $error = null;
-        if (!RateLimiter::record('login', $username)) {
-            echo View::render('auth/login', ['title' => 'To Do Login Page', 'error' => 'Invalid username or password.']);
-            return;
-        }
-
         $stmt = Database::pdo()->prepare('SELECT * FROM users WHERE username = ?');
         $stmt->execute([$username]);
         $user = $stmt->fetch();
+        $identifier = $user ? $user['username'] : $username;
+        if (!RateLimiter::record('login', $identifier)) {
+            echo View::render('auth/login', ['title' => 'To Do Login Page', 'error' => 'Invalid username or password.']);
+            return;
+        }
 
         $valid = password_verify($password, $user ? $user['password'] : self::DUMMY_HASH);
         if (!$user || !$valid) {
@@ -53,7 +53,7 @@ final class AuthController
         } elseif (!$user['email_verified']) {
             $error = 'Please verify your email address before logging in.';
         } else {
-            RateLimiter::clearLogin($username, request_client_ip());
+            RateLimiter::clearLogin($identifier, request_client_ip());
             if (password_needs_rehash($user['password'], PASSWORD_DEFAULT)) {
                 $hash = password_hash($password, PASSWORD_DEFAULT);
                 $update = Database::pdo()->prepare('UPDATE users SET password = ? WHERE id = ? AND password = ?');
@@ -122,7 +122,10 @@ final class AuthController
         $error = null;
         $success = null;
 
-        if ($name === '' || $username === '' || $email === '' || $timezone === '') {
+        if (!RateLimiter::record('register', '')) {
+            http_response_code(429);
+            $error = 'Too many registration attempts. Try again later.';
+        } elseif ($name === '' || $username === '' || $email === '' || $timezone === '') {
             $error = 'All fields are required.';
         } elseif (!within_character_limit($name, 255) || !within_character_limit($username, 190) || !within_character_limit($email, 190)) {
             $error = 'Name must be at most 255 characters; username and email at most 190 characters.';
@@ -147,14 +150,19 @@ final class AuthController
                     "INSERT INTO users (name, username, email, password, role, timezone)
                      VALUES (?, ?, ?, ?, 'user', ?)"
                 );
-                $stmt->execute([$name, $username, $email, password_hash($password, PASSWORD_DEFAULT), $timezone]);
-                $sent = Verification::send((int) $pdo->lastInsertId());
-
-                if ($sent) {
-                    $success = 'Registration successful! Please check your email to verify your account.';
-                } else {
-                    $error = 'Registration completed, but the verification email could not be sent. '
-                        . 'Please contact the site administrator.';
+                try {
+                    $stmt->execute([$name, $username, $email, password_hash($password, PASSWORD_DEFAULT), $timezone]);
+                    if (Verification::send((int) $pdo->lastInsertId())) {
+                        $success = 'Registration successful! Please check your email to verify your account.';
+                    } else {
+                        $error = 'Registration completed, but the verification email could not be sent. '
+                            . 'Please contact the site administrator.';
+                    }
+                } catch (PDOException $errorException) {
+                    if ($errorException->getCode() !== '23000') {
+                        throw $errorException;
+                    }
+                    $error = 'Username or Email already exists.';
                 }
             }
         }
@@ -168,57 +176,58 @@ final class AuthController
         ]);
     }
 
-    public function verifyEmail(): void
+    public function verifyEmailForm(): void
     {
         $token = input_string('token', $_GET);
-
-        if ($token === '') {
-            $this->verificationResult(false, 'No verification token provided.');
-        }
-
-        $pdo = Database::pdo();
-        $stmt = $pdo->prepare('SELECT id, verification_token_expiry FROM users
-                               WHERE verification_token = ? AND email_verified = FALSE');
-        $stmt->execute([hash('sha256', $token)]);
-        $user = $stmt->fetch();
-
+        $user = $this->userForVerificationToken($token);
         if (!$user) {
             $this->verificationResult(false, 'This verification link is invalid or has already been used.');
         }
-
-        if ($user['verification_token_expiry'] !== null
-            && strtotime((string) $user['verification_token_expiry']) < time()
-        ) {
+        if ($user['is_expired']) {
             echo View::render('auth/message', [
-                'title'   => 'Email Verification',
+                'title' => 'Email Verification',
                 'success' => false,
                 'message' => 'This verification link has expired.',
-                'action'  => ['href' => url('/resend-verification?token=' . $token), 'label' => 'Send a new link'],
+                'action' => ['href' => url('/resend-verification'), 'label' => 'Send a new link'],
             ]);
-            exit;
+            return;
         }
+        echo View::render('auth/confirm_email', ['title' => 'Email Verification',
+            'path' => '/verify', 'token' => $token]);
+    }
 
-        $pdo->prepare('UPDATE users SET email_verified = TRUE, verification_token = NULL,
-                       verification_token_expiry = NULL WHERE id = ?')
-            ->execute([$user['id']]);
+    public function verifyEmail(): void
+    {
+        Csrf::require();
+        $token = input_string('token');
+        $user = $this->userForVerificationToken($token);
+        if ($user) {
+            $update = Database::pdo()->prepare('UPDATE users SET email_verified = TRUE, verification_token = NULL,
+                verification_token_expiry = NULL WHERE id = ? AND verification_token = ? AND email_verified = FALSE
+                AND (verification_token_expiry IS NULL OR verification_token_expiry >= NOW())');
+            $update->execute([$user['id'], hash('sha256', $token)]);
+            if ($update->rowCount() === 1) {
+                $this->verificationResult(true, 'Your email has been successfully verified. You can now log in.');
+            }
+        }
+        $this->verificationResult(false, 'This verification link is invalid, expired, or has already been used.');
+    }
 
-        $this->verificationResult(true, 'Your email has been successfully verified. You can now log in.');
+    private function userForVerificationToken(string $token): array|false
+    {
+        if ($token === '') {
+            return false;
+        }
+        $stmt = Database::pdo()->prepare('SELECT id, (verification_token_expiry IS NOT NULL
+            AND verification_token_expiry < NOW()) AS is_expired FROM users
+            WHERE verification_token = ? AND email_verified = FALSE');
+        $stmt->execute([hash('sha256', $token)]);
+        return $stmt->fetch();
     }
 
     public function resendVerification(): void
     {
-        $token = input_string('token', $_GET);
-        if ($token === '') {
-            echo View::render('auth/resend_verification', ['title' => 'Send a new verification link', 'message' => null]);
-            return;
-        }
-
-        $stmt = Database::pdo()->prepare('SELECT id, email FROM users
-            WHERE verification_token = ? AND email_verified = FALSE');
-        $stmt->execute([hash('sha256', $token)]);
-        $user = $stmt->fetch();
-        Verification::request($user ? (int) $user['id'] : null, 'invalid-verification-link');
-        $this->verificationResult(true, 'If the account needs verification, a new verification email has been sent.');
+        echo View::render('auth/resend_verification', ['title' => 'Send a new verification link', 'message' => null]);
     }
 
     public function requestVerification(): void
@@ -323,8 +332,12 @@ final class AuthController
         }
 
         $pdo = Database::pdo();
-        $pdo->prepare('UPDATE users SET password = ?, reset_token = NULL, reset_token_expiry = NULL WHERE id = ?')
-            ->execute([password_hash($password, PASSWORD_DEFAULT), $user['id']]);
+        $update = $pdo->prepare('UPDATE users SET password = ?, reset_token = NULL, reset_token_expiry = NULL
+            WHERE id = ? AND reset_token = ? AND reset_token_expiry > NOW()');
+        $update->execute([password_hash($password, PASSWORD_DEFAULT), $user['id'], hash('sha256', $token)]);
+        if ($update->rowCount() !== 1) {
+            $this->verificationResult(false, 'Invalid or expired reset token.');
+        }
 
         RateLimiter::clearLogin((string) $user['username']);
 

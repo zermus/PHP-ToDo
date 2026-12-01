@@ -10,6 +10,7 @@ use App\Database;
 use App\Sanitizer;
 use App\View;
 use DateTime;
+use DateTimeImmutable;
 use DateTimeZone;
 use PDO;
 
@@ -33,28 +34,30 @@ final class TaskController
         $groupStmt->execute([$userId]);
         $groupTasks = $groupStmt->fetchAll();
 
-        $groupTaskIds = [];
+        $stmt = $pdo->prepare('SELECT t.* FROM tasks t WHERE t.user_id = ? AND t.completed = FALSE
+            AND NOT EXISTS (SELECT 1 FROM group_memberships gm WHERE gm.group_id = t.group_id AND gm.user_id = t.user_id)
+            ORDER BY t.due_date');
+        $stmt->execute([$userId]);
+        $personalTasks = $stmt->fetchAll();
+        $ids = array_column(array_merge($groupTasks, $personalTasks), 'id');
+        $checklists = [];
+        if ($ids !== []) {
+            $stmt = $pdo->prepare('SELECT * FROM checklist_items WHERE task_id IN ('
+                . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY id');
+            $stmt->execute($ids);
+            foreach ($stmt as $item) {
+                $checklists[$item['task_id']][] = $item;
+            }
+        }
+        foreach ($personalTasks as &$task) {
+            $task['checklist_items'] = $checklists[$task['id']] ?? [];
+        }
+        unset($task);
         $groupedTasks = [];
         foreach ($groupTasks as $task) {
-            $task['checklist_items'] = $this->checklistItems($pdo, (int) $task['id']);
-            $groupedTasks[$task['group_name']][] = $task;
-            $groupTaskIds[] = (int) $task['id'];
-        }
-
-        $sql = 'SELECT * FROM tasks WHERE user_id = ? AND completed = FALSE';
-        $params = [$userId];
-        if ($groupTaskIds !== []) {
-            $sql .= ' AND id NOT IN (' . implode(',', array_fill(0, count($groupTaskIds), '?')) . ')';
-            $params = array_merge($params, $groupTaskIds);
-        }
-        $sql .= ' ORDER BY due_date ASC';
-
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute($params);
-        $personalTasks = [];
-        foreach ($stmt->fetchAll() as $task) {
-            $task['checklist_items'] = $this->checklistItems($pdo, (int) $task['id']);
-            $personalTasks[] = $task;
+            $task['checklist_items'] = $checklists[$task['id']] ?? [];
+            $groupedTasks[$task['group_id']]['name'] = $task['group_name'];
+            $groupedTasks[$task['group_id']]['tasks'][] = $task;
         }
 
         echo View::render('tasks/index', [
@@ -63,7 +66,7 @@ final class TaskController
             'isAdmin'         => Auth::isAdmin($user),
             'personalTasks'   => $personalTasks,
             'groupedTasks'    => $groupedTasks,
-            'userTimezone'    => new DateTimeZone($user['timezone'] ?? 'UTC'),
+            'userTimezone'    => user_timezone($user['timezone'] ?? null),
             'urgencyGreen'    => (int) $user['urgency_green'],
             'urgencyCritical' => (int) $user['urgency_critical'],
             'scripts'         => [asset('js/tasks.js')],
@@ -146,7 +149,7 @@ final class TaskController
             return;
         }
 
-        $input = $this->validateTaskInput($user, $pdo);
+        $input = $this->validateTaskInput($user, $pdo, $task);
         if (is_string($input)) {
             $this->renderForm($user, $task, $input);
 
@@ -205,9 +208,15 @@ final class TaskController
             json_response(['success' => false, 'error' => 'Not authorized to complete this task.'], 403);
         }
 
-        $newState = $task['completed'] ? 0 : 1;
-        $pdo->prepare('UPDATE tasks SET completed = ?, completion_email_sent = 0 WHERE id = ?')
-            ->execute([$newState, $taskId]);
+        // Cached clients send only the task ID and expect a toggle.
+        $requested = array_key_exists('completed', $_POST)
+            ? input_string('completed') : ($task['completed'] ? '0' : '1');
+        if (!in_array($requested, ['0', '1'], true)) {
+            json_response(['success' => false, 'error' => 'Invalid completion state.'], 422);
+        }
+        $newState = (int) $requested;
+        $pdo->prepare('UPDATE tasks SET completed = ?, completion_email_sent = 0 WHERE id = ? AND completed <> ?')
+            ->execute([$newState, $taskId, $newState]);
 
         json_response(['success' => true, 'newState' => $newState]);
     }
@@ -247,7 +256,7 @@ final class TaskController
         $user = Auth::requireLogin();
         $pdo = Database::pdo();
 
-        $userTimezone = new DateTimeZone($user['timezone'] ?? 'UTC');
+        $userTimezone = user_timezone($user['timezone'] ?? null);
         $now = new DateTime('now', $userTimezone);
 
         $month = (int) ($_GET['month'] ?? $now->format('m'));
@@ -271,10 +280,9 @@ final class TaskController
         }
 
         $stmt = $pdo->prepare(
-            'SELECT t.* FROM tasks t
-             LEFT JOIN group_memberships gm ON t.group_id = gm.group_id
-             WHERE (t.user_id = ? OR gm.user_id = ?) AND t.due_date BETWEEN ? AND ?
-             GROUP BY t.id
+            'SELECT DISTINCT t.* FROM tasks t
+             LEFT JOIN group_memberships gm ON t.group_id = gm.group_id AND gm.user_id = ?
+             WHERE (t.user_id = ? OR gm.user_id IS NOT NULL) AND t.due_date BETWEEN ? AND ?
              ORDER BY t.due_date ASC'
         );
         // due_date is stored in UTC; the grid boundaries are local wall-clock
@@ -395,43 +403,49 @@ final class TaskController
      * @param array<string, mixed> $user
      * @return string|array<string, mixed>
      */
-    private function validateTaskInput(array $user, PDO $pdo): string|array
+    private function validateTaskInput(array $user, PDO $pdo, ?array $task = null): string|array
     {
-        $summary = input_string('taskName');
+        $summary = trim(preg_replace('/[\p{Cc}\p{Zl}\p{Zp}]+/u', ' ', input_string('taskName')) ?? '');
         if ($summary === '') {
             return 'Please enter a task name.';
         }
 
-        if (strlen($summary) > 65535) {
-            return 'Task summary must not exceed 65,535 bytes.';
+        if (!within_character_limit($summary, 500)) {
+            return 'Task summary must not exceed 500 characters.';
         }
 
         $dueDate = input_string('dueDate');
         $dueTime = input_string('dueTime');
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dueDate) || !preg_match('/^\d{2}:\d{2}$/', $dueTime)) {
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $dueDate, $date)
+            || !preg_match('/^(\d{2}):(\d{2})$/D', $dueTime, $time)
+            || $date[1] < 1970 || $date[1] > 2100 || !checkdate((int) $date[2], (int) $date[3], (int) $date[1])
+            || $time[1] > 23 || $time[2] > 59) {
             return 'Please provide a valid due date and time.';
         }
-
-        try {
-            $userTimezone = new DateTimeZone($user['timezone'] ?? 'UTC');
-            $dueDateTime = new DateTime("{$dueDate} {$dueTime}", $userTimezone);
-            $dueDateTime->setTimezone(new DateTimeZone('UTC'));
-        } catch (\Exception) {
+        $wallTime = "{$dueDate} {$dueTime}";
+        $dueDateTime = DateTimeImmutable::createFromFormat('!Y-m-d H:i', $wallTime, user_timezone($user['timezone'] ?? null));
+        if (!$dueDateTime || DateTimeImmutable::getLastErrors() !== false || $dueDateTime->format('Y-m-d H:i') !== $wallTime) {
             return 'Please provide a valid due date and time.';
         }
+        $dueDateTime = $dueDateTime->setTimezone(new DateTimeZone('UTC'));
 
         $reminder = input_string('reminderPreference');
         if (!in_array($reminder, self::REMINDER_PREFERENCES, true)) {
             $reminder = null;
         }
 
-        $groupId = (int) ($_POST['group_id'] ?? 0);
-        if ($groupId > 0) {
-            if (!$this->inGroup($pdo, (int) $user['id'], $groupId)) {
+        $isOwner = $task === null || (int) $task['user_id'] === (int) $user['id'];
+        $originalGroupId = (int) ($task['group_id'] ?? 0);
+        $groupId = $originalGroupId;
+        $receive = (int) ($task['receive_completion_email'] ?? 0);
+        if ($isOwner) {
+            if (array_key_exists('group_id', $_POST)) {
+                $groupId = max(0, (int) input_string('group_id'));
+            }
+            if ($groupId !== 0 && $groupId !== $originalGroupId && !$this->inGroup($pdo, (int) $user['id'], $groupId)) {
                 return 'You are not a member of the selected group.';
             }
-        } else {
-            $groupId = null;
+            $receive = !empty($_POST['receiveCompletionEmail']) ? 1 : 0;
         }
 
         $rawDetails = $_POST['taskDetails'] ?? '';
@@ -479,8 +493,8 @@ final class TaskController
             'details'                  => $isChecklist ? '' : $details,
             'due_date_utc'             => $dueDateTime->format('Y-m-d H:i:s'),
             'reminder_preference'      => $reminder,
-            'group_id'                 => $groupId,
-            'receive_completion_email' => !empty($_POST['receiveCompletionEmail']) ? 1 : 0,
+            'group_id'                 => $groupId ?: null,
+            'receive_completion_email' => $receive,
             'is_checklist'             => $isChecklist,
             'existing_checklist_items' => $existingItems,
             'new_checklist_items'      => $newItems,
@@ -541,7 +555,7 @@ final class TaskController
     private function renderForm(array $user, ?array $task, ?string $error): void
     {
         $pdo = Database::pdo();
-        $userTimezone = new DateTimeZone($user['timezone'] ?? 'UTC');
+        $userTimezone = user_timezone($user['timezone'] ?? null);
 
         $localDueDate = '';
         $localDueTime = '';
@@ -552,11 +566,43 @@ final class TaskController
             $localDueTime = $due->format('H:i');
         }
 
+        $isOwner = $task === null || (int) $task['user_id'] === (int) $user['id'];
+        $groups = $this->userGroups($pdo, (int) $user['id']);
+        if ($isOwner && !empty($task['group_id']) && !in_array((int) $task['group_id'], array_map('intval', array_column($groups, 'id')), true)) {
+            $groups[] = ['id' => $task['group_id'], 'name' => 'Keep current group (no longer a member)'];
+        }
+        $draft = $task ?? [];
+        $newItems = [];
+        if ($error !== null) {
+            $localDueDate = input_string('dueDate');
+            $localDueTime = input_string('dueTime');
+            $draft['summary'] = input_string('taskName');
+            $draft['details'] = Sanitizer::html(is_string($_POST['taskDetails'] ?? null) ? $_POST['taskDetails'] : '');
+            $draft['reminder_preference'] = input_string('reminderPreference');
+            $draft['completed'] = !empty($_POST['completed']);
+            if ($isOwner) {
+                $draft['group_id'] = array_key_exists('group_id', $_POST) ? (int) input_string('group_id') : ($task['group_id'] ?? null);
+                $draft['receive_completion_email'] = !empty($_POST['receiveCompletionEmail']);
+            }
+            $postedItems = is_array($_POST['checklist'] ?? null) ? old_strings($_POST['checklist']) : [];
+            $draft['checklist_items'] = array_values(array_filter($draft['checklist_items'] ?? [],
+                static fn (array $item): bool => isset($postedItems[$item['id']])));
+            foreach ($draft['checklist_items'] as &$item) {
+                $item['content'] = $postedItems[$item['id']];
+            }
+            unset($item);
+            $newItems = is_array($_POST['checklist_new'] ?? null) ? old_strings($_POST['checklist_new']) : [];
+        }
+
         echo View::render('tasks/form', [
             'title'        => $task ? 'Edit Task' : 'Create Task',
             'task'         => $task,
             'error'        => $error,
-            'groups'       => $this->userGroups($pdo, (int) $user['id']),
+            'groups'       => $groups,
+            'isOwner'      => $isOwner,
+            'draft'        => $draft,
+            'newItems'     => $newItems,
+            'isChecklist'  => $error !== null ? !empty($_POST['isChecklist']) : !empty($task['checklist_items']),
             'localDueDate' => $localDueDate,
             'localDueTime' => $localDueTime,
             'styles'       => [asset('vendor/quill/quill.snow.css')],
