@@ -429,3 +429,12 @@ tr:nth-child(even) {
         font-size: 0.9em;
     }
 }
+
+.ql-indent-1 { padding-inline-start: 3em; }
+.ql-indent-2 { padding-inline-start: 6em; }
+.ql-indent-3 { padding-inline-start: 9em; }
+.ql-indent-4 { padding-inline-start: 12em; }
+.ql-indent-5 { padding-inline-start: 15em; }
+.ql-indent-6 { padding-inline-start: 18em; }
+.ql-indent-7 { padding-inline-start: 21em; }
+.ql-indent-8 { padding-inline-start: 24em; }

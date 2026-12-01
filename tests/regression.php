@@ -248,9 +248,9 @@ check((int) $pdo->query('SELECT COUNT(*) FROM user_groups')->fetchColumn() === 0
 $taskMethod = new ReflectionMethod(TaskController::class, 'validateTaskInput');
 $taskUser = ['id' => $id, 'timezone' => 'America/Chicago'];
 $base = ['taskName' => 'Task', 'dueDate' => '2027-01-01', 'dueTime' => '12:00'];
-foreach ([['taskName', 65535], ['taskDetails', 65535]] as [$field, $limit]) {
+foreach ([['taskName', 500], ['taskDetails', 65535]] as [$field, $limit]) {
     $_POST = [$field => str_repeat('x', $limit)] + $base;
-    check(is_array($taskMethod->invoke(new TaskController(), $taskUser, $pdo)), "{$field} exact byte limit");
+    check(is_array($taskMethod->invoke(new TaskController(), $taskUser, $pdo)), "{$field} exact length limit");
     $_POST[$field] .= 'x';
     check(is_string($taskMethod->invoke(new TaskController(), $taskUser, $pdo)), "{$field} oversized validation");
 }
