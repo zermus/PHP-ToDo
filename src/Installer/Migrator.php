@@ -9,6 +9,8 @@ use PDO;
 
 final class Migrator
 {
+    public const TARGET_VERSION = 5;
+
     public function __construct(private readonly PDO $pdo)
     {
     }

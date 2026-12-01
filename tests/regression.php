@@ -136,7 +136,7 @@ check(within_character_limit(str_repeat('é', 255), 255) && !within_character_li
 check(str_contains(file_get_contents(APP_ROOT . '/build-release.sh'), 'VERSION="' . App::VERSION . '"')
     && str_contains(file_get_contents(APP_ROOT . '/README.md'), 'Version **' . App::VERSION . '**')
     && is_file(APP_ROOT . '/releases/release-notes-' . App::VERSION . '.md')
-    && App::SCHEMA_VERSION === 5, 'release versions agree');
+    && Migrator::TARGET_VERSION === 5, 'release versions agree');
 check(!str_contains(Sanitizer::html('<p>safe<script>alert(1)</script></p>'), '<script'), 'real sanitizer');
 check(Sanitizer::html('<p class="ql-align-center ql-indent-1 evil">text</p>') === '<p class="ql-align-center ql-indent-1">text</p>', 'only approved block classes retained');
 check(user_timezone('')->getName() === 'UTC' && user_timezone('invalid')->getName() === 'UTC', 'invalid timezones fall back');

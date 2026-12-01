@@ -1,17 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- Apply the PHP-ToDo audit fixes and add schema 5. Run the installer to upgrade
-  even when the starting installation is already on schema 4.
-
-## 1.0-rc1 - 2026-11-30
-
-- Prepare the first 1.0 release candidate. There are no application changes
-  beyond the version update since 0.99.
-- Schema 4, configuration, and runtime requirements are unchanged. Upgrading
-  from 0.99 does not require signing in again or invalidate existing links.
-
 ## 0.99 - 2026-10-25
 - Hash single-use account tokens in schema 4 while preserving previously sent links; add self-service and admin verification resend.
 - Bind sessions to password fingerprints; everyone signs in again once, and password changes sign out other sessions.

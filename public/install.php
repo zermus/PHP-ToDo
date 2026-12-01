@@ -67,7 +67,7 @@ $hasAdmin = $installer->superAdminExists($pdo, $migrator);
 if ($isPost) {
     $action = input_string('action');
 
-    if ($action === 'upgrade' && $version > 0 && $version < App::SCHEMA_VERSION) {
+    if ($action === 'upgrade' && $version > 0 && $version < Migrator::TARGET_VERSION) {
         $applied = $migrator->migrate();
 
         $removed = [];
@@ -87,7 +87,7 @@ if ($isPost) {
     }
 
     if ($action === 'install' && !$hasAdmin) {
-        if ($version < App::SCHEMA_VERSION) {
+        if ($version < Migrator::TARGET_VERSION) {
             $migrator->migrate();
         }
 
@@ -125,11 +125,11 @@ if ($isPost) {
 
 // ----------------------------------------------------------------- GET --
 
-if ($version > 0 && $version < App::SCHEMA_VERSION) {
+if ($version > 0 && $version < Migrator::TARGET_VERSION) {
     echo View::render('install/upgrade', [
         'title'       => 'Upgrade To-Do App',
         'fromVersion' => $version,
-        'toVersion'   => App::SCHEMA_VERSION,
+        'toVersion'   => Migrator::TARGET_VERSION,
         'appVersion'  => App::VERSION,
     ]);
     exit;
