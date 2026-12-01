@@ -142,7 +142,8 @@ Set `mail.transport` in `config.php`:
    (or `$trusted_proxies` in a legacy config). Proxies must overwrite forwarded
    headers rather than relay client values.
 5. Run `install.php`, enter the setup key, then click **Upgrade
-   Database** to apply schema 5. The installer detects the existing installation
+   Database** to apply schema 5. This step is required for every schema 4
+   installation, including the original 1.0-rc1 release. The installer detects the existing installation
    and shows an **Upgrade** button instead of the install form; it never exposes
    admin creation on an existing database. Migrations run in order and the schema
    version is recorded. Only schema-1 (0.96) upgrades offer optional, initially unchecked cleanup of leftover files from
