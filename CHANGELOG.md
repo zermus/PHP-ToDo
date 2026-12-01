@@ -2,26 +2,57 @@
 
 ## 1.0-rc1 - 2026-11-30
 
-- Prepare the first 1.0 release candidate. There are no application changes
-  beyond the version update since 0.99.
-- Schema 4, configuration, and runtime requirements are unchanged. Upgrading
-  from 0.99 does not require signing in again or invalidate existing links.
+The first 1.0 release candidate introduces **no new application security fixes
+or bug fixes compared with 0.99**. It includes the fixes listed under
+[0.99](#099---2026-10-25) and [0.98](#098---2026-10-25).
+
+### Packaging and upgrade
+- The release tarball now includes the 1.0-rc1 release notes referenced by the README.
+- Upgrading from 0.99 changes neither schema 4, configuration, nor runtime
+  requirements. Existing sessions and account links remain valid.
 
 ## 0.99 - 2026-10-25
-- Hash single-use account tokens in schema 4 while preserving previously sent links; add self-service and admin verification resend.
-- Bind sessions to password fingerprints; everyone signs in again once, and password changes sign out other sessions.
-- Rehash passwords on login when needed and accept non-alphanumeric symbols, including spaces, with a 72-byte limit.
-- Disable registration on fresh installs and validate input lengths before writes.
-- Use an application-private optional sanitizer cache and refresh dependencies.
-- Show optional legacy file cleanup only for upgrades from 0.96, unticked by default.
+
+### Security
+- Store hashes rather than raw tokens for email verification, password reset,
+  and email changes. The schema 4 migration preserves unexpired links already sent.
+- Bind sessions to the current password hash. Upgrading to schema 4 requires
+  signing in once; changing or resetting a password signs out other sessions.
+  Sign-in also updates outdated password hashes when needed.
+- Disable public registration on fresh installs without changing existing settings.
+- Use an application-private HTMLPurifier cache when writable; otherwise sanitize
+  without caching. Update HTMLPurifier to 4.19.1 and PHPMailer to 7.1.1.
+
+### Bug fixes
+- Reject oversized account fields, group names, task summaries and details, and
+  checklist items before saving. Ignore non-text form values when repopulating forms.
+- Accept spaces and other non-alphanumeric password characters. Reject new
+  passwords over 72 bytes rather than letting bcrypt truncate them.
+- Offer optional removal of leftover flat-install files only when upgrading from
+  0.96, with the checkbox off by default.
+
+### Account recovery
+- Let users request a fresh verification email from sign-in and let administrators
+  resend it to the address on file. Resends share password-reset request limits.
 
 ## 0.98 - 2026-10-25
 
-- Isolate cookies, unify proxy trust, and authorize setup before database access.
-- Add schema v3 persistent authentication limits and retire old remember tokens.
-- Require password confirmation for email changes.
-- Sanitize editor data, refresh DOMPurify, and add security headers.
-- Move inline scripts to assets; require PHP 8.3+ and fix nginx example.
+### Security
+- Require the setup key before the installer connects to the database.
+- Scope session and remember-me cookies to this installation. Trust forwarded
+  client IP and HTTPS information only from explicitly configured proxies.
+- Store sign-in and password-reset rate limits in the database (schema 3).
+  Invalidate old remember-me tokens during the upgrade.
+- Require the current password before requesting an email address change.
+- Sanitize existing rich text before loading it into the editor, update DOMPurify,
+  and add browser security headers. Move built-in inline scripts to separate
+  files so they work under the new Content Security Policy.
+
+### Bug fixes
+- Correct the FastCGI script filename variable in the README's Nginx example.
+
+### Requirements
+- Require PHP 8.3 or later.
 
 ## 0.97
 
