@@ -97,7 +97,9 @@ you don't control the document root of, the included root `.htaccess` transparen
 rewrites requests into `public/` and denies access to `src/`, `templates/`,
 `migrations/`, `vendor/`, `bin/`, and `config.php`. This requires Apache with
 `mod_rewrite`. **Do not deploy flat on Nginx** — the `.htaccess` protections do
-not apply there; use the `public/`-as-root layout instead.
+not apply there; use the `public/`-as-root layout instead. For flat Apache
+installs, place `security.txt` and ACME challenge files in `.well-known/` at
+the flat document root; they are served directly, not rewritten into `public/`.
 
 Keep `var/` private and accessible to the web and cron processes. The test-only
 log transport writes sensitive links to `var/mail.log` by default. Remove or
