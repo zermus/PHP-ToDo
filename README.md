@@ -1,7 +1,7 @@
 # PHP To-Do Application
 
 A self-hosted to-do list with groups, checklists, rich-text notes, a calendar
-view, and email reminders. Version **0.99**.
+view, and email reminders. Version **1.0-rc1**.
 
 📦 **[Download the latest release](https://github.com/zermus/PHP-ToDo/releases)** — grab the ready-to-install tarball from the Releases page.
 
@@ -120,6 +120,14 @@ Set `mail.transport` in `config.php`:
 
 ## Upgrading from a previous version
 
+**From 0.99:** Back up your database and extract the new release over your
+existing files, keeping `config.php`. There are no special steps: schema 4 and
+runtime requirements are unchanged, there are no new configuration keys, and
+users do not need to sign in again. See the
+[1.0-rc1 release notes](releases/release-notes-1.0-rc1.md).
+
+**From 0.98 or earlier:** Follow the steps below to upgrade to schema 4.
+
 1. **Back up your database.**
 2. Extract the new release **over** your existing files. `config.php` is
    preserved.
@@ -135,20 +143,17 @@ Set `mail.transport` in `config.php`:
    admin creation on an existing database. Migrations run in order and the schema
    version is recorded. Only schema-1 (0.96) upgrades offer optional, initially unchecked cleanup of leftover files from
    older (pre-0.97) flat deployments.
-6. Everyone signs in again once: old remember-me cookies and tokens are dropped
-   and old sessions are no longer used.
-7. Move inline JavaScript in custom template edits into separate script files
-   served by the app because the new security headers block inline scripts.
+6. Everyone signs in again once when moving to schema 4. Existing verification,
+   password-reset, and email-change links keep working until their normal expiry.
+7. If upgrading from 0.97 or earlier, move inline JavaScript in custom templates
+   into separate script files served by the app. The security headers added in
+   0.98 block inline scripts. The schema 3 migration also invalidates older
+   remember-me tokens. Cookies use app-specific names and the `base_url` path
+   (falling back to `/`); unrelated `PHPSESSID` cookies are left untouched.
 
-Note: schema v3 invalidates all previous remember tokens; sign in again.
-Cookies now use app-specific names and the `base_url` path (falling back to `/`).
-Existing sessions require signing in again; unrelated `PHPSESSID` cookies are
-left untouched. Only configured trusted proxies may supply forwarded HTTPS
-and client-IP information; the right-most forwarded IP is used. Without a
-trusted proxy, the direct connection determines HTTPS and the client IP.
-
-Note: upgrading from 0.96 invalidates existing "remember me" cookies (the token
-storage is now hashed and expiring) — affected users simply log in again once.
+Only configured trusted proxies may supply forwarded HTTPS and client-IP
+information; the right-most forwarded IP is used. Without a trusted proxy,
+the direct connection determines HTTPS and the client IP.
 
 ## License
 
