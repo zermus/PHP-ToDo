@@ -1,7 +1,7 @@
 # PHP To-Do Application
 
 A self-hosted to-do list with groups, checklists, rich-text notes, a calendar
-view, and email reminders. Version **0.99**.
+view, and email reminders. Version **1.0-rc1**.
 
 📦 **[Download the latest release](https://github.com/zermus/PHP-ToDo/releases)** — grab the ready-to-install tarball from the Releases page.
 
@@ -129,6 +129,9 @@ Set `mail.transport` in `config.php`:
 
 ## Upgrading from a previous version
 
+The audit updates on this branch require schema 5, including when upgrading
+from 0.99 or from the previously published 1.0-rc1 archive (schema 4).
+
 1. **Back up your database.**
 2. Extract the new release **over** your existing files. `config.php` is
    preserved.
@@ -144,20 +147,17 @@ Set `mail.transport` in `config.php`:
    admin creation on an existing database. Migrations run in order and the schema
    version is recorded. Only schema-1 (0.96) upgrades offer optional, initially unchecked cleanup of leftover files from
    older (pre-0.97) flat deployments.
-6. Everyone signs in again once: old remember-me cookies and tokens are dropped
-   and old sessions are no longer used.
-7. Move inline JavaScript in custom template edits into separate script files
-   served by the app because the new security headers block inline scripts.
+6. When upgrading through schema 4, everyone signs in again once. Existing
+   verification, password-reset, and email-change links keep working until their
+   normal expiry. Upgrading from schema 4 to 5 does not invalidate sessions.
+7. If upgrading from 0.97 or earlier, move inline JavaScript in custom templates
+   into separate script files served by the app. The security headers added in
+   0.98 block inline scripts. Cookies use app-specific names and the `base_url`
+   path; unrelated `PHPSESSID` cookies are left untouched.
 
-Note: schema v3 invalidates all previous remember tokens; sign in again.
-Cookies now use app-specific names and the `base_url` path (falling back to `/`).
-Existing sessions require signing in again; unrelated `PHPSESSID` cookies are
-left untouched. Only configured trusted proxies may supply forwarded HTTPS
-and client-IP information; the right-most forwarded IP is used. Without a
-trusted proxy, the direct connection determines HTTPS and the client IP.
-
-Note: upgrading from 0.96 invalidates existing "remember me" cookies (the token
-storage is now hashed and expiring) — affected users simply log in again once.
+Only configured trusted proxies may supply forwarded HTTPS and client-IP
+information. The app scans forwarded client addresses from right to left and
+skips trusted proxies. Without a trusted proxy the direct connection is used.
 
 ## License
 
