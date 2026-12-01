@@ -75,7 +75,12 @@ function url(string $path = '/'): string
  */
 function asset(string $path): string
 {
-    return url('assets/' . ltrim($path, '/'));
+    $path = 'assets/' . ltrim($path, '/');
+    $file = APP_ROOT . '/public/' . $path;
+    $digest = is_readable($file) && is_file($file) ? hash_file('sha256', $file) : false;
+    $version = App::VERSION . ($digest === false ? '' : '-' . substr($digest, 0, 12));
+
+    return url($path . '?v=' . rawurlencode($version));
 }
 
 function redirect(string $path): never

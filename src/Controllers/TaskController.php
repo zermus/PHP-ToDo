@@ -208,7 +208,9 @@ final class TaskController
             json_response(['success' => false, 'error' => 'Not authorized to complete this task.'], 403);
         }
 
-        $requested = input_string('completed');
+        // Cached clients send only the task ID and expect a toggle.
+        $requested = array_key_exists('completed', $_POST)
+            ? input_string('completed') : ($task['completed'] ? '0' : '1');
         if (!in_array($requested, ['0', '1'], true)) {
             json_response(['success' => false, 'error' => 'Invalid completion state.'], 422);
         }

@@ -123,6 +123,8 @@ function installer_action(array $data, string $config): array
     return json_decode($result, true, flags: JSON_THROW_ON_ERROR);
 }
 
+$assetUrl = parse_url(asset('/js/tasks.js'));
+check($assetUrl['path'] === '/assets/js/tasks.js' && preg_match('/^v=' . preg_quote(App::VERSION, '/') . '-[a-f0-9]{12}$/', $assetUrl['query'] ?? ''), 'asset URL includes release and content version');
 check(password_meets_policy('Abcdef1 '), 'space symbol accepted');
 check(password_meets_policy('Ab1!' . str_repeat('x', 68)), '72 bytes accepted');
 check(!password_meets_policy('Ab1!' . str_repeat('x', 69)), '73 bytes rejected');
@@ -398,6 +400,20 @@ foreach ([(string) $groups[1], ''] as $groupInput) {
     $saved = $pdo->query("SELECT group_id, receive_completion_email, summary FROM tasks WHERE id={$taskId}")->fetch();
     check((int) $saved['group_id'] === (int) $groups[0] && (int) $saved['receive_completion_email'] === 1 && $saved['summary'] === 'Task', 'group editor cannot change owner-only settings');
 }
+$completion = TaskController::class . ':complete';
+foreach ([1, 0] as $expected) {
+    $result = action($completion, ['task_id' => $taskId], $regularAdmin);
+    check($result['status'] === 200 && json_decode($result['body'], true) === ['success' => true, 'newState' => $expected]
+        && (int) $pdo->query("SELECT completed FROM tasks WHERE id={$taskId}")->fetchColumn() === $expected,
+        "cached completion request toggles to {$expected}");
+}
+action($completion, ['task_id' => $taskId, 'completed' => '1'], $regularAdmin);
+$pdo->exec("UPDATE tasks SET completion_email_sent = 1 WHERE id={$taskId}");
+$repeat = action($completion, ['task_id' => $taskId, 'completed' => '1'], $regularAdmin);
+check($repeat['status'] === 200 && (int) $pdo->query("SELECT completion_email_sent FROM tasks WHERE id={$taskId}")->fetchColumn() === 1,
+    'repeating explicit completion does not rearm notification');
+check(action($completion, ['task_id' => $taskId, 'completed' => ''], $regularAdmin)['status'] === 422,
+    'explicit invalid completion state does not toggle');
 foreach (['delete_user', 'demote_user'] as $operation) {
     action(AdminController::class . ':handleActions', ['action' => $operation, 'user_id' => $id], $regularAdmin);
     check($pdo->query("SELECT role FROM users WHERE id={$id}")->fetchColumn() === 'admin', "admin cannot {$operation} on self");
