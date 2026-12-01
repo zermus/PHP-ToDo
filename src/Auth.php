@@ -11,9 +11,6 @@ final class Auth
     private const REMEMBER_COOKIE = 'phptodo_remember';
     private const REMEMBER_DAYS = 30;
 
-    /** @var array<string, mixed>|null */
-    private static ?array $user = null;
-
     /**
      * Log a user in (after the caller verified credentials).
      *
@@ -24,7 +21,7 @@ final class Auth
         session_regenerate_id(true);
         $_SESSION['user_id'] = (int) $user['id'];
         $_SESSION['password_fingerprint'] = self::passwordFingerprint($user['password']);
-        self::$user = $user;
+        unset($_SESSION['csrf_token']);
 
         if ($remember) {
             self::issueRememberToken((int) $user['id']);
@@ -47,8 +44,14 @@ final class Auth
         }
         self::clearRememberCookie();
 
-        self::$user = null;
         $_SESSION = [];
+        if (ini_get('session.use_cookies')) {
+            $params = session_get_cookie_params();
+            unset($params['lifetime']);
+            $params['expires'] = time() - 3600;
+            $params['samesite'] = $params['samesite'] ?: 'Lax';
+            setcookie(session_name(), '', $params);
+        }
         session_destroy();
     }
 
@@ -67,19 +70,18 @@ final class Auth
             $stmt->execute([(int) $_SESSION['user_id']]);
             $user = $stmt->fetch();
             $fingerprint = $_SESSION['password_fingerprint'] ?? null;
-            if ($user && is_string($fingerprint)
+            if ($user && $user['email_verified'] && is_string($fingerprint)
                 && hash_equals(self::passwordFingerprint($user['password']), $fingerprint)
             ) {
-                return self::$user = $user;
+                return $user;
             }
-            self::$user = null;
             unset($_SESSION['user_id'], $_SESSION['password_fingerprint']);
             self::clearRememberCookie();
 
             return null;
         }
 
-        return self::$user = self::loginViaRememberCookie();
+        return self::loginViaRememberCookie();
     }
 
     /**
@@ -144,37 +146,36 @@ final class Auth
         [$selector, $validator] = explode(':', $cookie, 2);
 
         $pdo = Database::pdo();
-        $stmt = $pdo->prepare(
-            'SELECT t.id AS token_id, t.token_hash, t.expires_at, u.*
-             FROM user_remember_tokens t
-             INNER JOIN users u ON u.id = t.user_id
-             WHERE t.selector = ?'
-        );
-        $stmt->execute([$selector]);
-        $row = $stmt->fetch();
-
-        if (!$row
-            || !hash_equals($row['token_hash'], hash('sha256', $validator))
-            || strtotime((string) $row['expires_at']) < time()
-            || !$row['email_verified']
-        ) {
-            if ($row) {
-                $pdo->prepare('DELETE FROM user_remember_tokens WHERE id = ?')
-                    ->execute([$row['token_id']]);
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare('SELECT t.id AS token_id, t.token_hash,
+                (t.expires_at <= NOW()) AS is_expired, u.*
+                FROM user_remember_tokens t INNER JOIN users u ON u.id = t.user_id
+                WHERE t.selector = ? FOR UPDATE');
+            $stmt->execute([$selector]);
+            $row = $stmt->fetch();
+            $valid = $row && !$row['is_expired'] && $row['email_verified']
+                && hash_equals($row['token_hash'], hash('sha256', $validator));
+            if ($row && ($valid || $row['is_expired'] || !$row['email_verified'])) {
+                $pdo->prepare('DELETE FROM user_remember_tokens WHERE id = ?')->execute([$row['token_id']]);
             }
-            self::clearRememberCookie();
-
+            if ($valid) {
+                self::issueRememberToken((int) $row['id']);
+            }
+            $pdo->commit();
+        } catch (\Throwable $error) {
+            $pdo->rollBack();
+            throw $error;
+        }
+        if (!$valid) {
+            // A concurrent request may already have sent a replacement cookie.
             return null;
         }
 
-        // Rotate: single-use token, fresh one issued.
-        $pdo->prepare('DELETE FROM user_remember_tokens WHERE id = ?')->execute([$row['token_id']]);
         session_regenerate_id(true);
+        unset($_SESSION['csrf_token'], $row['token_id'], $row['token_hash'], $row['is_expired']);
         $_SESSION['user_id'] = (int) $row['id'];
         $_SESSION['password_fingerprint'] = self::passwordFingerprint($row['password']);
-        self::issueRememberToken((int) $row['id']);
-
-        unset($row['token_id'], $row['token_hash'], $row['expires_at']);
 
         return $row;
     }
@@ -198,7 +199,7 @@ final class Auth
         ]);
     }
 
-    private static function clearRememberCookie(): void
+    public static function clearRememberCookie(): void
     {
         if (isset($_COOKIE[self::REMEMBER_COOKIE])) {
             setcookie(self::REMEMBER_COOKIE, '', [

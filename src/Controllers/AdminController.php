@@ -62,7 +62,7 @@ final class AdminController
             case 'resend_verification':
                 $targetId = (int) ($_POST['user_id'] ?? 0);
                 if ($targetId > 0 && ($isSuperAdmin || !$this->isSuperAdminUser($pdo, $targetId))) {
-                    flash(Verification::request($targetId)
+                    flash(Verification::send($targetId)
                         ? 'Verification email sent.' : 'Verification email could not be sent.', 'info');
                 }
                 break;

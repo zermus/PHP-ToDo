@@ -24,7 +24,8 @@ $router->post('/login', [$auth, 'login']);
 $router->post('/logout', [$auth, 'logout']);
 $router->get('/register', [$auth, 'registerForm']);
 $router->post('/register', [$auth, 'register']);
-$router->get('/verify', [$auth, 'verifyEmail']);
+$router->get('/verify', [$auth, 'verifyEmailForm']);
+$router->post('/verify', [$auth, 'verifyEmail']);
 $router->get('/resend-verification', [$auth, 'resendVerification']);
 $router->post('/resend-verification', [$auth, 'requestVerification']);
 $router->get('/forgot-password', [$auth, 'forgotPasswordForm']);
@@ -43,7 +44,8 @@ $router->get('/calendar', [$tasks, 'calendar']);
 
 $router->get('/settings', [$settings, 'form']);
 $router->post('/settings', [$settings, 'save']);
-$router->get('/settings/verify-new-email', [$settings, 'verifyNewEmail']);
+$router->get('/settings/verify-new-email', [$settings, 'verifyNewEmailForm']);
+$router->post('/settings/verify-new-email', [$settings, 'verifyNewEmail']);
 
 $router->get('/admin/users', [$admin, 'users']);
 $router->post('/admin/users', [$admin, 'handleActions']);

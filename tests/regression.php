@@ -100,7 +100,7 @@ check(within_character_limit(str_repeat('é', 255), 255) && !within_character_li
 check(str_contains(file_get_contents(APP_ROOT . '/build-release.sh'), 'VERSION="' . App::VERSION . '"')
     && str_contains(file_get_contents(APP_ROOT . '/README.md'), 'Version **' . App::VERSION . '**')
     && is_file(APP_ROOT . '/releases/release-notes-' . App::VERSION . '.md')
-    && App::SCHEMA_VERSION === 4, 'release versions agree');
+    && App::SCHEMA_VERSION === 5, 'release versions agree');
 check(!str_contains(Sanitizer::html('<p>safe<script>alert(1)</script></p>'), '<script'), 'real sanitizer');
 $mail = new PHPMailer(true);
 $mail->CharSet = PHPMailer::CHARSET_UTF8;
@@ -131,7 +131,7 @@ foreach ([1, 2] as $fixtureVersion) {
         }
     }
     $m->migrate();
-    check($m->currentVersion() === 4, "baseline fixture schema {$fixtureVersion} upgrades to 4");
+    check($m->currentVersion() === 5, "baseline fixture schema {$fixtureVersion} upgrades to 5");
     $pdo->exec('SET FOREIGN_KEY_CHECKS=0');
     foreach ($pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $table) {
         $pdo->exec('DROP TABLE `' . str_replace('`', '``', $table) . '`');
@@ -139,7 +139,7 @@ foreach ([1, 2] as $fixtureVersion) {
     $pdo->exec('SET FOREIGN_KEY_CHECKS=1');
 }
 $m->migrate();
-check($m->currentVersion() === 4 && $m->migrate() === [], 'fresh and repeat migrations');
+check($m->currentVersion() === 5 && $m->migrate() === [], 'fresh and repeat migrations');
 $installer = new Installer();
 check($installer->createAdmin($pdo, 'Admin', 'admin', 'admin@example.test', 'America/Chicago', 'Abcdef1 ', 'Abcdef1 ') === null, 'fresh administrator');
 check($pdo->query("SELECT value FROM settings WHERE name='user_registration'")->fetchColumn() === '0', 'fresh registration disabled');
@@ -177,10 +177,10 @@ check($pdo->query("SELECT reset_token FROM users WHERE id={$id}")->fetchColumn()
     && $pdo->query("SELECT reset_token_expiry FROM users WHERE id={$id}")->fetchColumn() === $expiry
     && $pdo->query("SELECT reset_token FROM users WHERE username='admin'")->fetchColumn() === null, 'concurrent migration hashes once and preserves expiry and NULL');
 $pdo->exec("UPDATE users SET email_verified=0, new_email='changed@example.test' WHERE id={$id}");
-check(str_contains(action(AuthController::class . ':verifyEmail', [], [], ['get' => ['token' => $raw]])['body'], 'successfully verified'), 'pre-upgrade verification link works');
-check(str_contains(action(AuthController::class . ':verifyEmail', [], [], ['get' => ['token' => $raw]])['body'], 'already been used'), 'verification link single-use');
-check(str_contains(action(SettingsController::class . ':verifyNewEmail', [], [], ['get' => ['token' => $raw]])['body'], 'updated successfully'), 'pre-upgrade email change works');
-check(str_contains(action(SettingsController::class . ':verifyNewEmail', [], [], ['get' => ['token' => $raw]])['body'], 'invalid or has expired'), 'email change single-use');
+check(str_contains(action(AuthController::class . ':verifyEmail', ['token' => $raw])['body'], 'successfully verified'), 'pre-upgrade verification link works');
+check(str_contains(action(AuthController::class . ':verifyEmail', ['token' => $raw])['body'], 'already been used'), 'verification link single-use');
+check(str_contains(action(SettingsController::class . ':verifyNewEmail', ['token' => $raw])['body'], 'updated successfully'), 'pre-upgrade email change works');
+check(str_contains(action(SettingsController::class . ':verifyNewEmail', ['token' => $raw])['body'], 'invalid or has expired'), 'email change single-use');
 $pdo->exec("UPDATE users SET email='user@example.test' WHERE id={$id}");
 check(str_contains(action(AuthController::class . ':resetPasswordForm', [], [], ['get' => ['token' => $raw]])['body'], 'New Password'), 'pre-upgrade reset link works');
 $pdo->exec("UPDATE users SET reset_token_expiry=DATE_SUB(NOW(), INTERVAL 1 HOUR) WHERE id={$id}");
@@ -191,7 +191,7 @@ $session = $login['session'];
 $hash = $pdo->query("SELECT password FROM users WHERE id={$id}")->fetchColumn();
 check(!password_needs_rehash($hash, PASSWORD_DEFAULT) && $session['password_fingerprint'] === Auth::passwordFingerprint($hash), 'cost-10 login rehash and fingerprint');
 $second = action(AuthController::class . ':login', ['username' => 'user', 'password' => 'Abcdef1 '])['session'];
-$settings = action(SettingsController::class . ':save', ['newPassword' => 'Changed1 ', 'currentPassword' => 'Abcdef1 ', 'urgency_green' => '1440', 'urgency_critical' => '240'], $session);
+$settings = action(SettingsController::class . ':save', ['newPassword' => 'Changed1 ', 'verifyPassword' => 'Changed1 ', 'currentPassword' => 'Abcdef1 ', 'urgency_green' => '1440', 'urgency_critical' => '240'], $session);
 check(str_contains($settings['body'], 'Password updated successfully'), 'own password updated');
 check(str_contains(action(SettingsController::class . ':form', [], $settings['session'])['body'], 'User Settings'), 'current session remains');
 check(action(SettingsController::class . ':form', [], $second)['body'] === '', 'second independent session rejected');
@@ -223,7 +223,7 @@ for ($i = 1; $i <= 3; ++$i) {
 }
 $before = $pdo->query("SELECT verification_token FROM users WHERE id={$adminId}")->fetchColumn();
 action(AuthController::class . ':requestVerification', ['identifier' => 'admin']);
-check($before === $pdo->query("SELECT verification_token FROM users WHERE id={$adminId}")->fetchColumn(), 'resends share reset IP quota');
+check($before !== $pdo->query("SELECT verification_token FROM users WHERE id={$adminId}")->fetchColumn(), 'resends have a separate IP quota');
 check(action(AuthController::class . ':requestVerification', ['identifier' => 'admin'], [], ['no_csrf' => true])['status'] === 403, 'recovery CSRF required');
 $pdo->exec('DELETE FROM auth_attempts');
 $pdo->exec("UPDATE users SET email_verified=1 WHERE id={$adminId}");
@@ -269,14 +269,15 @@ check(str_contains($oversizedEmail['body'], 'Email must be at most'), 'settings 
 check(action(SettingsController::class . ':form', [], ['user_id' => $id])['body'] === '', 'legacy fingerprint-free session refused');
 $pdo->exec('DELETE FROM auth_attempts');
 $pdo->prepare('UPDATE users SET email_verified=0,verification_token=?,verification_token_expiry=DATE_SUB(NOW(), INTERVAL 1 DAY) WHERE id=?')->execute([hash('sha256', $raw), $id]);
-check(str_contains(action(AuthController::class . ':verifyEmail', [], [], ['get' => ['token' => $raw]])['body'], 'expired'), 'expired verification offers recovery');
+check(str_contains(action(AuthController::class . ':verifyEmailForm', [], [], ['get' => ['token' => $raw]])['body'], 'expired'), 'expired verification offers recovery');
 action(AuthController::class . ':resendVerification', [], [], ['get' => ['token' => $raw]]);
-check($pdo->query("SELECT verification_token FROM users WHERE id={$id}")->fetchColumn() !== hash('sha256', $raw), 'legacy token resend remains operational');
+check($pdo->query("SELECT verification_token FROM users WHERE id={$id}")->fetchColumn() === hash('sha256', $raw), 'GET resend leaves token unchanged');
+action(AuthController::class . ':requestVerification', ['identifier' => 'user']);
 $log = file_get_contents($runtime . '/mail.log');
 preg_match_all('~/verify\?token=([a-f0-9]{64})~', $log, $links);
 $freshToken = end($links[1]);
 check($pdo->query("SELECT verification_token FROM users WHERE id={$id}")->fetchColumn() === hash('sha256', $freshToken), 'fresh verification digest matches outgoing link');
-check(str_contains(action(AuthController::class . ':verifyEmail', [], [], ['get' => ['token' => $freshToken]])['body'], 'successfully verified'), 'fresh verification link works');
+check(str_contains(action(AuthController::class . ':verifyEmail', ['token' => $freshToken])['body'], 'successfully verified'), 'fresh verification link works');
 $registration = action(AuthController::class . ':register', ['name' => ['bad'], 'username' => ['bad'], 'email' => ['bad'], 'password' => ['bad']]);
 check(str_contains($registration['body'], 'All fields are required'), 'malformed registration arrays render safely');
 echo "Database regression checks completed.\n";
