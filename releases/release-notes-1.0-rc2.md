@@ -1,8 +1,8 @@
-The second PHP To-Do 1.0 release candidate improves task editing, sharing, calendar views, reminders, and account settings. It also refreshes bundled dependencies and improves compatibility with cached browser assets and flat Apache installations.
+This is the second test release for PHP To-Do 1.0. It improves editing and sharing tasks, using the calendar, receiving reminders, and changing account settings. It also updates the bundled mail library and improves support for sites that serve the app directly from the main Apache web folder.
 
 ## Upgrade
 
-Back up the database and keep `config.php` when extracting the release over an existing installation. Use the setup-key-protected installer to upgrade to schema 5, including when upgrading from 0.99 or 1.0-rc1. See the [README upgrade steps](../README.md#upgrading-from-a-previous-version).
+Back up your database and keep `config.php` when you replace the old app files. Open `install.php`, enter your setup key, and choose **Upgrade Database**. This updates the database to schema 5 and is required even if you already use 0.99 or 1.0-rc1. See the [README upgrade steps](../README.md#upgrading-from-a-previous-version).
 
 ## Install
 
