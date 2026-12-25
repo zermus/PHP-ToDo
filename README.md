@@ -144,25 +144,21 @@ Set `mail.transport` in `config.php`:
    headers rather than relay client values.
 5. Run `install.php`, enter the setup key, then click **Upgrade
    Database** to apply schema 5. This step is required for every schema 4
-   installation, including the original 1.0-rc1 release. The installer detects the existing installation
-   and shows an **Upgrade** button instead of the install form; it never exposes
-   admin creation on an existing database. Migrations run in order and the schema
-   version is recorded. Only schema-1 (0.96) upgrades offer optional, initially unchecked cleanup of leftover files from
-   older (pre-0.97) flat deployments.
-6. Everyone signs in again once: old remember-me cookies and tokens are dropped
-   and old sessions are no longer used.
-7. Move inline JavaScript in custom template edits into separate script files
-   served by the app because the new security headers block inline scripts.
+   installation, including 0.99 and 1.0-rc1. On an existing database the
+   installer offers **Upgrade**, not admin creation. Migrations run in order
+   and the schema version is recorded. Only schema-1 (0.96) upgrades offer
+   optional cleanup of leftover files from older flat deployments; it is
+   unchecked by default.
+6. If the installer upgrades a database from schema 3 or earlier, everyone
+   needs to sign in again once. The schema 4 to 5 upgrade does not require
+   signing in again.
+7. If upgrading from 0.97 or earlier, move inline JavaScript in custom
+   templates into separate script files served by the app. The headers added
+   in 0.98 block inline scripts.
 
-Note: schema v3 invalidates all previous remember tokens; sign in again.
-Cookies now use app-specific names and the `base_url` path (falling back to `/`).
-Existing sessions require signing in again; unrelated `PHPSESSID` cookies are
-left untouched. Only configured trusted proxies may supply forwarded HTTPS
-and client-IP information; the right-most forwarded IP is used. Without a
-trusted proxy, the direct connection determines HTTPS and the client IP.
-
-Note: upgrading from 0.96 invalidates existing "remember me" cookies (the token
-storage is now hashed and expiring) — affected users simply log in again once.
+Only configured trusted proxies may supply forwarded HTTPS and client-IP
+information. Without a trusted proxy, the direct connection determines HTTPS
+and the client IP.
 
 ## License
 
