@@ -332,7 +332,8 @@ final class AuthController
         }
 
         $pdo = Database::pdo();
-        $update = $pdo->prepare('UPDATE users SET password = ?, reset_token = NULL, reset_token_expiry = NULL
+        $update = $pdo->prepare('UPDATE users SET password = ?, reset_token = NULL, reset_token_expiry = NULL,
+            new_email = NULL, new_email_token = NULL, new_email_token_expiry = NULL
             WHERE id = ? AND reset_token = ? AND reset_token_expiry > NOW()');
         $update->execute([password_hash($password, PASSWORD_DEFAULT), $user['id'], hash('sha256', $token)]);
         if ($update->rowCount() !== 1) {

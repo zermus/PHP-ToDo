@@ -281,16 +281,28 @@ check(!isset($session['csrf_token']), 'pre-authentication CSRF token discarded')
 $mismatch = action(SettingsController::class . ':save', ['newPassword' => 'Changed1 ', 'verifyPassword' => 'Typo123!','currentPassword' => 'Abcdef1 ', 'urgency_green' => '1440', 'urgency_critical' => '240'], $session);
 check(str_contains($mismatch['body'], 'New passwords do not match') && $pdo->query("SELECT password FROM users WHERE id={$id}")->fetchColumn() === $hash, 'settings rejects mismatched confirmation');
 $second = action(AuthController::class . ':login', ['username' => 'user', 'password' => 'Abcdef1 '])['session'];
-$settings = action(SettingsController::class . ':save', ['newPassword' => 'Changed1 ', 'verifyPassword' => 'Changed1 ', 'currentPassword' => 'Abcdef1 ', 'urgency_green' => '1440', 'urgency_critical' => '240'], $session);
+$pendingEmailToken = str_repeat('e', 64);
+$seedPendingChanges = $pdo->prepare("UPDATE users SET reset_token = ?, reset_token_expiry = DATE_ADD(NOW(), INTERVAL 1 HOUR),
+    new_email = 'pending@example.test', new_email_token = ?, new_email_token_expiry = DATE_ADD(NOW(), INTERVAL 1 HOUR) WHERE id = ?");
+$pendingChanges = $pdo->prepare('SELECT reset_token, reset_token_expiry, new_email, new_email_token, new_email_token_expiry FROM users WHERE id = ?');
+$seedPendingChanges->execute([hash('sha256', $raw), hash('sha256', $pendingEmailToken), $id]);
+$settings = action(SettingsController::class . ':save', ['email' => 'another@example.test', 'newPassword' => 'Changed1 ', 'verifyPassword' => 'Changed1 ', 'currentPassword' => 'Abcdef1 ', 'urgency_green' => '1440', 'urgency_critical' => '240'], $session);
 check(str_contains($settings['body'], 'Password updated successfully'), 'own password updated');
+check(str_contains($settings['body'], 'Submit the new email address separately.')
+    && !str_contains($settings['body'], 'A verification email has been sent'), 'combined submission does not start a new email change');
+$pendingChanges->execute([$id]);
+check($pendingChanges->fetch(PDO::FETCH_NUM) === array_fill(0, 5, null), 'password change clears pending account changes');
+check(str_contains(action(AuthController::class . ':resetPasswordForm', [], [], ['get' => ['token' => $raw]])['body'], 'Invalid or expired'), 'password change invalidates the previous reset link');
 check(str_contains(action(SettingsController::class . ':form', [], $settings['session'])['body'], 'User Settings'), 'current session remains');
 check(action(SettingsController::class . ':form', [], $second)['body'] === '', 'second independent session rejected');
 $pdo->prepare('INSERT INTO user_remember_tokens (user_id,selector,token_hash,expires_at) VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 1 DAY))')->execute([$id, str_repeat('b', 24), hash('sha256', 'validator')]);
 $remember = ['phptodo_remember' => str_repeat('b', 24) . ':validator'];
 check(action(SettingsController::class . ':form', [], [], ['cookies' => $remember])['session']['password_fingerprint'] === $settings['session']['password_fingerprint'], 'remember-only login fingerprint');
 check(action(SettingsController::class . ':form', [], $second, ['cookies' => $remember])['body'] === '', 'invalid session cannot fall back to remember');
-$pdo->prepare('UPDATE users SET reset_token=?,reset_token_expiry=DATE_ADD(NOW(), INTERVAL 1 HOUR) WHERE id=?')->execute([hash('sha256', $raw), $id]);
+$seedPendingChanges->execute([hash('sha256', $raw), hash('sha256', $pendingEmailToken), $id]);
 action(AuthController::class . ':resetPassword', ['token' => $raw, 'password' => 'Resetpass1 ', 'confirmPassword' => 'Resetpass1 ']);
+$pendingChanges->execute([$id]);
+check($pendingChanges->fetch(PDO::FETCH_NUM) === array_fill(0, 5, null), 'password reset clears pending account changes');
 check(action(SettingsController::class . ':form', [], $settings['session'])['body'] === '' && (int) $pdo->query('SELECT COUNT(*) FROM user_remember_tokens')->fetchColumn() === 0, 'reset ends sessions and persistent clients');
 check(str_contains(action(AuthController::class . ':resetPasswordForm', [], [], ['get' => ['token' => $raw]])['body'], 'Invalid or expired'), 'reset token cannot be reused');
 $pdo->exec('DELETE FROM auth_attempts');

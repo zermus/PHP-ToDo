@@ -99,7 +99,7 @@ final class SettingsController
         }
 
         // --- Email change (single hop: verify at the new address) ---------
-        if ($newEmail !== '' && strcasecmp($newEmail, (string) $user['email']) !== 0) {
+        if ($emailChanged && $newPassword === '') {
             $token = bin2hex(random_bytes(32));
             $pdo->prepare('UPDATE users SET new_email = ?, new_email_token = ?,
                            new_email_token_expiry = DATE_ADD(NOW(), INTERVAL 24 HOUR)
@@ -139,7 +139,8 @@ final class SettingsController
         // --- Password change ----------------------------------------------
         if ($newPassword !== '') {
             $hash = password_hash($newPassword, PASSWORD_DEFAULT);
-            $pdo->prepare('UPDATE users SET password = ? WHERE id = ?')
+            $pdo->prepare('UPDATE users SET password = ?, reset_token = NULL, reset_token_expiry = NULL,
+                new_email = NULL, new_email_token = NULL, new_email_token_expiry = NULL WHERE id = ?')
                 ->execute([$hash, $userId]);
             $user['password'] = $hash;
             Auth::login($user, false);
@@ -147,6 +148,9 @@ final class SettingsController
             $pdo->prepare('DELETE FROM user_remember_tokens WHERE user_id = ?')->execute([$userId]);
             Auth::clearRememberCookie();
             $successes[] = 'Password updated successfully.';
+            if ($emailChanged) {
+                $successes[] = 'Submit the new email address separately.';
+            }
         }
 
         // --- Urgency thresholds -------------------------------------------
