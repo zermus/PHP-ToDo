@@ -11,7 +11,7 @@ final class Verification
         $stmt = Database::pdo()->prepare('SELECT email FROM users WHERE id = ?');
         $stmt->execute([$userId]);
         $email = $stmt->fetchColumn();
-        $allowed = RateLimiter::record('reset', $email !== false ? $email : $identifier);
+        $allowed = RateLimiter::record('verify', $email !== false ? $email : $identifier);
 
         return $allowed && $userId !== null && self::send($userId);
     }

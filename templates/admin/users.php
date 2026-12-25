@@ -22,6 +22,7 @@
         <select name="user_id" required>
             <option value="">Select User</option>
             <?php foreach ($users as $u): ?>
+            <?php if (!$isSuperAdmin && $u['role'] === 'super_admin') { continue; } ?>
                 <option value="<?= (int) $u['id'] ?>"><?= e($u['name']) ?></option>
             <?php endforeach; ?>
         </select>
@@ -114,7 +115,7 @@
                             <button type="submit" class="btn">Resend verification</button>
                         </form>
                         <?php endif; ?>
-                        <?php if ($u['role'] !== 'super_admin'): ?>
+                        <?php if ($u['role'] !== 'super_admin' && (int) $u['id'] !== (int) $currentUser['id']): ?>
                             <?php if ($u['role'] === 'admin'): ?>
                             <form action="<?= e(url('/admin/users')) ?>" method="post" class="inline">
                                 <?= Csrf::field() ?>

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0-rc2 - 2026-12-25
+
+- Improve task editing, calendar views, reminder processing, and account settings.
+- Update bundled dependencies and improve deployment compatibility.
+- Upgrade existing databases to schema 5. See the [release notes](releases/release-notes-1.0-rc2.md).
+
 ## 1.0-rc1 - 2026-11-30
 
 The first 1.0 release candidate introduces **no new application security fixes

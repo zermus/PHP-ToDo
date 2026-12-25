@@ -7,10 +7,12 @@ use App\App;
 define('APP_ROOT', dirname(__DIR__));
 
 if (PHP_SAPI !== 'cli') {
+    ini_set('display_errors', '0');
+    ini_set('log_errors', '1');
     header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'");
     header('X-Frame-Options: DENY');
     header('X-Content-Type-Options: nosniff');
-    header('Referrer-Policy: same-origin');
+    header('Referrer-Policy: no-referrer');
 }
 
 require APP_ROOT . '/vendor/autoload.php';
@@ -65,6 +67,9 @@ if (!is_array($config)) {
 }
 
 App::init($config);
+if (PHP_SAPI !== 'cli' && request_is_https()) {
+    header('Strict-Transport-Security: max-age=31536000');
+}
 
 // --- Error handling -----------------------------------------------------
 
@@ -82,18 +87,24 @@ set_exception_handler(static function (Throwable $e): void {
         exit(1);
     }
 
-    http_response_code(500);
+    if (!headers_sent()) {
+        http_response_code(500);
+    }
 
     // JSON for AJAX endpoints, HTML for everything else.
     $accept = $_SERVER['HTTP_ACCEPT'] ?? '';
     $requestedWith = $_SERVER['HTTP_X_REQUESTED_WITH'] ?? '';
     if (str_contains($accept, 'application/json') || strcasecmp($requestedWith, 'XMLHttpRequest') === 0) {
-        header('Content-Type: application/json');
+        if (!headers_sent()) {
+            header('Content-Type: application/json');
+        }
         echo json_encode(['success' => false, 'error' => 'Server error.']);
         return;
     }
 
-    header('Content-Type: text/html; charset=utf-8');
+    if (!headers_sent()) {
+        header('Content-Type: text/html; charset=utf-8');
+    }
     echo '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Error</title></head>'
         . '<body style="font-family:Arial,sans-serif;background:#121212;color:#c0c0c0;text-align:center;padding-top:10vh">'
         . '<h1 style="color:#00ddff">Something went wrong</h1>'
@@ -104,6 +115,8 @@ set_exception_handler(static function (Throwable $e): void {
 // --- Session ------------------------------------------------------------
 
 if (PHP_SAPI !== 'cli' && session_status() === PHP_SESSION_NONE) {
+    ini_set('session.use_strict_mode', '1');
+    ini_set('session.use_only_cookies', '1');
     session_name('phptodo_sess');
     $secure = request_is_https();
 

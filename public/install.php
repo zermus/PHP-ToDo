@@ -8,27 +8,34 @@ use App\App;
 use App\Csrf;
 use App\Installer\Installer;
 use App\Installer\Migrator;
+use App\Installer\SetupAttempts;
 use App\View;
 
-$key = App::config('setup_key', '');
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
-$verified = is_string($key) && $key !== ''
-    && hash_equals(hash('sha256', $key), (string) ($_SESSION['setup_key_hash'] ?? ''));
 if ($isPost) {
-    $submitted = $_POST['setup_key'] ?? null;
-    $verified = is_string($key) && $key !== '' && is_string($submitted) && hash_equals($key, $submitted);
-    if (!$verified) {
-        unset($_SESSION['setup_key_hash']);
-        http_response_code(403);
-    } else {
-        Csrf::require();
+    Csrf::require();
+}
+$key = App::config('setup_key', '');
+$configured = is_string($key) && $key !== '';
+$verified = $configured && hash_equals(hash('sha256', $key), (string) ($_SESSION['setup_key_hash'] ?? ''));
+$status = 200;
+if ($isPost && (array_key_exists('setup_key', $_POST) || !$verified)) {
+    $status = SetupAttempts::check($configured ? $key : '', input_password('setup_key'));
+    $verified = $status === 200;
+    if ($verified) {
+        session_regenerate_id(true);
+        unset($_SESSION['csrf_token']);
         $_SESSION['setup_key_hash'] = hash('sha256', $key);
+        redirect('/install.php');
     }
+    unset($_SESSION['setup_key_hash']);
+    http_response_code($status);
 }
 if (!$verified) {
     echo View::render('install/key', [
         'title'      => 'Setup authorization',
-        'configured' => is_string($key) && $key !== '',
+        'configured' => $configured,
+        'throttled'  => $status === 429,
         'rejected'   => $isPost,
     ]);
     exit;
@@ -57,11 +64,10 @@ $hasAdmin = $installer->superAdminExists($pdo, $migrator);
 
 // ---------------------------------------------------------------- POST --
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    Csrf::require();
+if ($isPost) {
     $action = input_string('action');
 
-    if ($action === 'upgrade' && $version > 0 && $version < App::SCHEMA_VERSION) {
+    if ($action === 'upgrade' && $version > 0 && $version < Migrator::TARGET_VERSION) {
         $applied = $migrator->migrate();
 
         $removed = [];
@@ -70,6 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             [$removed, $failed] = $installer->removeLegacyFiles();
         }
 
+        unset($_SESSION['setup_key_hash']);
         echo View::render('install/upgraded', [
             'title'   => 'Upgrade Complete',
             'applied' => $applied,
@@ -80,7 +87,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'install' && !$hasAdmin) {
-        if ($version < App::SCHEMA_VERSION) {
+        if ($version < Migrator::TARGET_VERSION) {
             $migrator->migrate();
         }
 
@@ -91,12 +98,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             input_string('adminEmail'),
             input_string('adminTimezone'),
             input_password('adminPassword'),
-            input_password('verifyPassword')
+            input_password('verifyPassword'),
+            $verificationSent
         );
 
         if ($error === null) {
+            unset($_SESSION['setup_key_hash']);
             echo View::render('install/installed', [
                 'title'    => 'Installation Complete',
+                'verificationSent' => $verificationSent,
                 'cronPath' => realpath(APP_ROOT . '/bin/send_reminders.php') ?: APP_ROOT . '/bin/send_reminders.php',
             ]);
             exit;
@@ -105,7 +115,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         echo View::render('install/form', [
             'title' => 'Install To-Do App',
             'error' => $error,
-            'old'   => old_strings($_POST),
+            'old'   => old_strings(array_intersect_key($_POST, array_flip(['adminName', 'adminUsername', 'adminEmail', 'adminTimezone']))),
         ]);
         exit;
     }
@@ -115,11 +125,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // ----------------------------------------------------------------- GET --
 
-if ($version > 0 && $version < App::SCHEMA_VERSION) {
+if ($version > 0 && $version < Migrator::TARGET_VERSION) {
     echo View::render('install/upgrade', [
         'title'       => 'Upgrade To-Do App',
         'fromVersion' => $version,
-        'toVersion'   => App::SCHEMA_VERSION,
+        'toVersion'   => Migrator::TARGET_VERSION,
         'appVersion'  => App::VERSION,
     ]);
     exit;

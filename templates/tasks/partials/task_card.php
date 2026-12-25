@@ -5,13 +5,12 @@ use App\Sanitizer;
 $dueDateTime = new DateTime($task['due_date'], new DateTimeZone('UTC'));
 $dueDateTime->setTimezone($userTimezone);
 $now = new DateTime('now', $userTimezone);
-$interval = $now->diff($dueDateTime);
-$minutesToDue = (int) $interval->days * 1440 + (int) $interval->h * 60 + (int) $interval->i;
+$secondsToDue = $dueDateTime->getTimestamp() - $now->getTimestamp();
 
 $taskClass = 'task-item ' . task_urgency_class(
     (bool) $task['completed'],
-    (bool) $interval->invert,
-    $minutesToDue,
+    $secondsToDue < 0,
+    intdiv($secondsToDue, 60),
     $urgencyGreen,
     $urgencyCritical
 );
@@ -19,6 +18,7 @@ $taskClass = 'task-item ' . task_urgency_class(
 <li id="task-<?= (int) $task['id'] ?>" class="<?= e($taskClass) ?>">
     <div class="task-summary">
         <?= e($task['summary']) ?>
+        <?php if (!empty($outsideGroup)): ?><span>Still shared with a group you left</span><?php endif; ?>
         <br>
         <span class="due-date">Due on <?= e($dueDateTime->format('m-d-Y h:i A')) ?></span>
     </div>

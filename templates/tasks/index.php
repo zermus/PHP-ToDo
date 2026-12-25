@@ -21,6 +21,7 @@
             <?php foreach ($personalTasks as $task): ?>
                 <?= View::partial('tasks/partials/task_card', [
                     'task'            => $task,
+                    'outsideGroup'    => $task['group_id'] !== null,
                     'userTimezone'    => $userTimezone,
                     'urgencyGreen'    => $urgencyGreen,
                     'urgencyCritical' => $urgencyCritical,
@@ -31,11 +32,11 @@
     </div>
 
     <!-- Group Tasks -->
-    <?php foreach ($groupedTasks as $groupName => $tasks): ?>
+    <?php foreach ($groupedTasks as $group): ?>
     <div class="task-container">
-        <h2><?= e($groupName) ?>'s Tasks</h2>
+        <h2><?= e($group['name']) ?>'s Tasks</h2>
         <ul class="task-list">
-            <?php foreach ($tasks as $task): ?>
+            <?php foreach ($group['tasks'] as $task): ?>
                 <?= View::partial('tasks/partials/task_card', [
                     'task'            => $task,
                     'userTimezone'    => $userTimezone,

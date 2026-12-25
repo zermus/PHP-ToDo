@@ -7,8 +7,6 @@
        <strong>Back up your database first.</strong></p>
     <form method="post">
         <?= Csrf::field() ?>
-        <label for="setup_key">Confirm setup key:</label>
-        <input type="password" id="setup_key" name="setup_key" required autocomplete="off">
         <input type="hidden" name="action" value="upgrade">
         <?php if ($fromVersion === 1): ?>
         <div class="checkbox-row">

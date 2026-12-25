@@ -16,8 +16,27 @@ require dirname(__DIR__) . '/src/bootstrap.php';
 
 use App\Database;
 use App\Mailer;
+use App\RateLimiter;
+
+$dir = APP_ROOT . '/var';
+if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+    throw new RuntimeException('Cannot create reminder state directory.');
+}
+$lock = fopen($dir . '/send_reminders.lock', 'c');
+if ($lock === false) {
+    throw new RuntimeException('Cannot open reminder lock.');
+}
+if (!flock($lock, LOCK_EX | LOCK_NB, $wouldBlock)) {
+    if ($wouldBlock) {
+        exit(0);
+    }
+    throw new RuntimeException('Cannot acquire reminder lock.');
+}
 
 $pdo = Database::pdo();
+$pdo->exec('DELETE FROM user_remember_tokens WHERE expires_at <= NOW()');
+$pdo->prepare('DELETE FROM auth_attempts WHERE created_at < DATE_SUB(NOW(), INTERVAL ? SECOND)')
+    ->execute([RateLimiter::RETENTION]);
 
 // --- Due-date reminders ---------------------------------------------------
 // All comparisons in UTC (due_date is stored in UTC); each recipient's email
@@ -27,7 +46,7 @@ $stmt = $pdo->query(
     "SELECT t.id, t.user_id, t.group_id, t.summary, t.due_date,
             u.email AS owner_email, u.name AS owner_name, u.timezone AS owner_timezone
      FROM tasks t
-     INNER JOIN users u ON t.user_id = u.id
+     INNER JOIN users u ON t.user_id = u.id AND u.email_verified = 1
      WHERE t.reminder_sent = 0
        AND t.completed = 0
        AND t.reminder_preference IS NOT NULL
@@ -46,7 +65,7 @@ $stmt = $pdo->query(
 $memberStmt = $pdo->prepare(
     'SELECT u.email, u.name, u.timezone FROM users u
      INNER JOIN group_memberships gm ON gm.user_id = u.id
-     WHERE gm.group_id = ?'
+     WHERE gm.group_id = ? AND u.email_verified = 1'
 );
 
 foreach ($stmt->fetchAll() as $task) {
@@ -66,11 +85,7 @@ foreach ($stmt->fetchAll() as $task) {
 
     $sentAny = false;
     foreach ($recipients as $recipient) {
-        try {
-            $timezone = new DateTimeZone($recipient['timezone'] ?: 'UTC');
-        } catch (Exception) {
-            $timezone = new DateTimeZone('UTC');
-        }
+        $timezone = user_timezone($recipient['timezone']);
 
         $dueDate = new DateTime($task['due_date'], new DateTimeZone('UTC'));
         $dueDate->setTimezone($timezone);
@@ -82,6 +97,9 @@ foreach ($stmt->fetchAll() as $task) {
             "Hello {$recipient['name']},\n\nThis is a reminder for your task: {$task['summary']}, "
             . 'which is due on ' . $dueDate->format('Y-m-d h:i A') . '.'
         );
+        if (!$sent) {
+            error_log('[php-todo] Reminder delivery failed for task ' . (int) $task['id']);
+        }
         $sentAny = $sentAny || $sent;
     }
 
@@ -96,7 +114,7 @@ foreach ($stmt->fetchAll() as $task) {
 $completionStmt = $pdo->query(
     'SELECT t.id, t.summary, u.email, u.name
      FROM tasks t
-     INNER JOIN users u ON t.user_id = u.id
+     INNER JOIN users u ON t.user_id = u.id AND u.email_verified = 1
      WHERE t.completed = 1 AND t.receive_completion_email = 1 AND t.completion_email_sent = 0'
 );
 

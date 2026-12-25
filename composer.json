@@ -5,10 +5,10 @@
     "license": "MIT",
     "require": {
         "php": ">=8.3",
-        "ext-pdo_mysql": "*",
         "ext-mbstring": "*",
-        "phpmailer/phpmailer": "^7.0",
-        "ezyang/htmlpurifier": "~4.19.1"
+        "ext-pdo_mysql": "*",
+        "ezyang/htmlpurifier": "~4.19.1",
+        "phpmailer/phpmailer": "^7.4.1"
     },
     "autoload": {
         "psr-4": {

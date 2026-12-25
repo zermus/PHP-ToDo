@@ -14,10 +14,11 @@ final class Database
     {
         if (self::$pdo === null) {
             $host = App::config('db.host');
+            $port = (int) App::config('db.port', 3306);
             $name = App::config('db.name');
 
             self::$pdo = new PDO(
-                "mysql:host={$host};dbname={$name};charset=utf8mb4",
+                "mysql:host={$host};port={$port};dbname={$name};charset=utf8mb4",
                 App::config('db.user'),
                 App::config('db.pass'),
                 [
@@ -37,9 +38,10 @@ final class Database
     public static function serverPdo(): PDO
     {
         $host = App::config('db.host');
+        $port = (int) App::config('db.port', 3306);
 
         return new PDO(
-            "mysql:host={$host};charset=utf8mb4",
+            "mysql:host={$host};port={$port};charset=utf8mb4",
             App::config('db.user'),
             App::config('db.pass'),
             [

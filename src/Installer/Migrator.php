@@ -9,6 +9,8 @@ use PDO;
 
 final class Migrator
 {
+    public const TARGET_VERSION = 5;
+
     public function __construct(private readonly PDO $pdo)
     {
     }
@@ -23,7 +25,7 @@ final class Migrator
     {
         // Once a schema_version is recorded it is authoritative.
         if ($this->tableExists('settings')) {
-            $stmt = $this->pdo->prepare("SELECT value FROM settings WHERE name = 'schema_version'");
+            $stmt = $this->pdo->prepare("SELECT value FROM settings WHERE name = 'schema_version' ORDER BY id DESC LIMIT 1");
             $stmt->execute();
             $value = $stmt->fetchColumn();
             if ($value !== false) {
@@ -63,16 +65,15 @@ final class Migrator
 
     public function setVersion(int $version): void
     {
-        $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM settings WHERE name = 'schema_version'");
-        $stmt->execute();
-
-        if ((int) $stmt->fetchColumn() > 0) {
-            $this->pdo->prepare("UPDATE settings SET value = ? WHERE name = 'schema_version'")
-                ->execute([(string) $version]);
-        } else {
-            $this->pdo->prepare("INSERT INTO settings (name, value) VALUES ('schema_version', ?)")
-                ->execute([(string) $version]);
+        if (!$this->indexExists('settings', 'uq_settings_name')) {
+            $update = $this->pdo->prepare("UPDATE settings SET value = ? WHERE name = 'schema_version'");
+            $update->execute([(string) $version]);
+            if ($update->rowCount() > 0 || $this->pdo->query("SELECT 1 FROM settings WHERE name = 'schema_version'")->fetchColumn()) {
+                return;
+            }
         }
+        $this->pdo->prepare("INSERT INTO settings (name, value) VALUES ('schema_version', ?)
+            ON DUPLICATE KEY UPDATE value = VALUES(value)")->execute([(string) $version]);
     }
 
     /**

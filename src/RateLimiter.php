@@ -8,6 +8,9 @@ final class RateLimiter
 {
     public const LOGIN_PAIR_LIMIT = 5;
     public const LOGIN_IP_LIMIT = 20;
+    public const LOGIN_ACCOUNT_LIMIT = 15;
+    public const REGISTER_IP_LIMIT = 5;
+    public const SETTINGS_LIMIT = 5;
     public const LOGIN_WINDOW = 900;
     public const RESET_IP_LIMIT = 3;
     public const RESET_IP_WINDOW = 900;
@@ -20,16 +23,34 @@ final class RateLimiter
         $pdo = Database::pdo();
         $ip = request_client_ip();
         $identifier = mb_substr(mb_strtolower($identifier, 'UTF-8'), 0, 190, 'UTF-8');
-        $pdo->prepare('INSERT INTO auth_attempts (kind, ip, identifier, created_at) VALUES (?, ?, ?, NOW())')
-            ->execute([$kind, $ip, $identifier]);
-        $pdo->prepare('DELETE FROM auth_attempts WHERE created_at < DATE_SUB(NOW(), INTERVAL ? SECOND)')
-            ->execute([self::RETENTION]);
-        if ($kind === 'login') {
-            return self::count($kind, 'ip = ? AND identifier = ?', [$ip, $identifier], self::LOGIN_WINDOW) <= self::LOGIN_PAIR_LIMIT
-                && self::count($kind, 'ip = ?', [$ip], self::LOGIN_WINDOW) <= self::LOGIN_IP_LIMIT;
+        // Serialize the quota checks and insert across workers and IPs.
+        $lock = $pdo->query("SELECT CONCAT('php-todo.auth.', SHA1(DATABASE()))")->fetchColumn();
+        $acquire = $pdo->prepare('SELECT GET_LOCK(?, 2)');
+        $acquire->execute([$lock]);
+        if ((int) $acquire->fetchColumn() !== 1) {
+            return false;
         }
-        return self::count($kind, 'ip = ?', [$ip], self::RESET_IP_WINDOW) <= self::RESET_IP_LIMIT
-            && self::count($kind, 'identifier = ?', [$identifier], self::RESET_EMAIL_WINDOW) <= self::RESET_EMAIL_LIMIT;
+        try {
+            $ipCount = self::count($kind, 'ip = ?', [$ip], self::LOGIN_WINDOW);
+            $allowed = match ($kind) {
+                'login' => $ipCount < self::LOGIN_IP_LIMIT
+                    && self::count($kind, 'ip = ? AND identifier = ?', [$ip, $identifier], self::LOGIN_WINDOW) < self::LOGIN_PAIR_LIMIT
+                    && self::count($kind, 'identifier = ?', [$identifier], self::LOGIN_WINDOW) < self::LOGIN_ACCOUNT_LIMIT,
+                'register' => $ipCount < self::REGISTER_IP_LIMIT,
+                'settings' => $ipCount < self::SETTINGS_LIMIT
+                    && self::count($kind, 'identifier = ?', [$identifier], self::LOGIN_WINDOW) < self::SETTINGS_LIMIT,
+                'reset', 'verify' => $ipCount < self::RESET_IP_LIMIT
+                    && self::count($kind, 'identifier = ?', [$identifier], self::RESET_EMAIL_WINDOW) < self::RESET_EMAIL_LIMIT,
+                default => throw new \InvalidArgumentException('Unknown rate-limit kind'),
+            };
+            if ($allowed) {
+                $pdo->prepare('INSERT INTO auth_attempts (kind, ip, identifier, created_at) VALUES (?, ?, ?, NOW())')
+                    ->execute([$kind, $ip, $identifier]);
+            }
+            return $allowed;
+        } finally {
+            $pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$lock]);
+        }
     }
 
     public static function clearLogin(string $username, ?string $ip = null): void

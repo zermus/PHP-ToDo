@@ -66,7 +66,8 @@ final class Installer
         string $email,
         string $timezone,
         string $password,
-        string $verifyPassword
+        string $verifyPassword,
+        ?bool &$verificationSent = null
     ): ?string {
         if ($name === '' || $username === '' || $email === '' || $timezone === '') {
             return 'All fields are required.';
@@ -95,16 +96,18 @@ final class Installer
             "INSERT INTO users (name, username, email, password, role, timezone)
              VALUES (?, ?, ?, ?, 'super_admin', ?)"
         );
-        $stmt->execute([$name, $username, $email, password_hash($password, PASSWORD_DEFAULT), $timezone]);
-        $userId = (int) $pdo->lastInsertId();
-
-        $exists = $pdo->prepare("SELECT COUNT(*) FROM settings WHERE name = 'user_registration'");
-        $exists->execute();
-        if ((int) $exists->fetchColumn() === 0) {
-            $pdo->exec("INSERT INTO settings (name, value) VALUES ('user_registration', '0')");
+        try {
+            $stmt->execute([$name, $username, $email, password_hash($password, PASSWORD_DEFAULT), $timezone]);
+        } catch (PDOException $error) {
+            if ($error->getCode() !== '23000') {
+                throw $error;
+            }
+            return 'Username or email already exists.';
         }
-
-        Verification::send($userId);
+        $userId = (int) $pdo->lastInsertId();
+        $pdo->exec("INSERT INTO settings (name, value) VALUES ('user_registration', '0')
+            ON DUPLICATE KEY UPDATE value = value");
+        $verificationSent = Verification::send($userId);
 
         return null;
     }

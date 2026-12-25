@@ -6,7 +6,7 @@ namespace App;
 
 final class App
 {
-    public const VERSION = '1.0-rc1';
+    public const VERSION = '1.0-rc2';
     public const SCHEMA_VERSION = 4;
 
     /** @var array<string, mixed> */

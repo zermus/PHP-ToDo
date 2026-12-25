@@ -4,9 +4,23 @@ declare(strict_types=1);
 
 use App\App;
 
+function canonical_ip(string $ip): string
+{
+    $packed = @inet_pton(trim($ip));
+
+    return $packed === false ? '' : inet_ntop($packed);
+}
+
 function request_trusts_proxy(): bool
 {
-    return in_array($_SERVER['REMOTE_ADDR'] ?? '', (array) App::config('trusted_proxies', []), true);
+    $ip = canonical_ip($_SERVER['REMOTE_ADDR'] ?? '');
+
+    return $ip !== '' && in_array($ip, trusted_proxy_ips(), true);
+}
+
+function trusted_proxy_ips(): array
+{
+    return array_map('canonical_ip', (array) App::config('trusted_proxies', []));
 }
 
 function request_is_https(): bool
@@ -17,16 +31,18 @@ function request_is_https(): bool
 
 function request_client_ip(): string
 {
-    $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+    $ip = canonical_ip($_SERVER['REMOTE_ADDR'] ?? '');
     if (request_trusts_proxy()) {
-        $chain = explode(',', $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '');
-        $candidate = trim((string) end($chain));
-        if (filter_var($candidate, FILTER_VALIDATE_IP)) {
-            $ip = $candidate;
+        $trusted = trusted_proxy_ips();
+        foreach (array_reverse(explode(',', $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '')) as $hop) {
+            $candidate = canonical_ip($hop);
+            if ($candidate !== '' && !in_array($candidate, $trusted, true)) {
+                return $candidate;
+            }
         }
     }
 
-    return filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '';
+    return $ip;
 }
 
 function app_cookie_path(): string
@@ -41,7 +57,7 @@ function app_cookie_path(): string
  */
 function e(?string $value): string
 {
-    return htmlspecialchars($value ?? '', ENT_QUOTES, 'UTF-8');
+    return htmlspecialchars($value ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
 /**
@@ -59,7 +75,12 @@ function url(string $path = '/'): string
  */
 function asset(string $path): string
 {
-    return url('assets/' . ltrim($path, '/'));
+    $path = 'assets/' . ltrim($path, '/');
+    $file = APP_ROOT . '/public/' . $path;
+    $digest = is_readable($file) && is_file($file) ? hash_file('sha256', $file) : false;
+    $version = App::VERSION . ($digest === false ? '' : '-' . substr($digest, 0, 12));
+
+    return url($path . '?v=' . rawurlencode($version));
 }
 
 function redirect(string $path): never
@@ -92,9 +113,10 @@ function flash_pull(): array
  */
 function json_response(array $payload, int $status = 200): never
 {
+    $json = json_encode($payload, JSON_THROW_ON_ERROR);
     http_response_code($status);
     header('Content-Type: application/json');
-    echo json_encode($payload);
+    echo $json;
     exit;
 }
 
@@ -149,6 +171,7 @@ function timezone_choices(): array
         'Europe/London'        => 'London',
         'Europe/Berlin'        => 'Berlin, Frankfurt, Paris, Rome, Madrid',
         'Europe/Athens'        => 'Athens, Istanbul, Minsk',
+        'UTC'                  => 'UTC',
         'Europe/Moscow'        => 'Moscow, St. Petersburg, Volgograd',
     ];
 }
@@ -159,7 +182,11 @@ function timezone_choices(): array
 function timezone_options(?string $selected = null): string
 {
     $html = '';
-    foreach (timezone_choices() as $zone => $label) {
+    $choices = timezone_choices();
+    if ($selected !== null && valid_timezone($selected)) {
+        $choices[$selected] ??= $selected;
+    }
+    foreach ($choices as $zone => $label) {
         $sel = $zone === $selected ? ' selected' : '';
         $html .= '<option value="' . e($zone) . '"' . $sel . '>' . e($label) . '</option>';
     }
@@ -172,7 +199,12 @@ function timezone_options(?string $selected = null): string
  */
 function valid_timezone(string $zone): bool
 {
-    return isset(timezone_choices()[$zone]) || in_array($zone, timezone_identifiers_list(), true);
+    return isset(timezone_choices()[$zone]) || in_array($zone, timezone_identifiers_list(DateTimeZone::ALL_WITH_BC), true);
+}
+
+function user_timezone(?string $zone): DateTimeZone
+{
+    return new DateTimeZone($zone !== null && valid_timezone($zone) ? $zone : 'UTC');
 }
 
 /**
@@ -181,7 +213,8 @@ function valid_timezone(string $zone): bool
 function password_meets_policy(string $password): bool
 {
     return strlen($password) <= 72
-        && mb_strlen($password) >= 8
+        && mb_check_encoding($password, 'UTF-8')
+        && mb_strlen($password, 'UTF-8') >= 8
         && !str_contains($password, "\0")
         && preg_match('/[a-z]/', $password)
         && preg_match('/[A-Z]/', $password)

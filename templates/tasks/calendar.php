@@ -14,6 +14,13 @@
             </thead>
             <tbody>
                 <?php
+                $byDay = [];
+                foreach ($tasks as $task) {
+                    $due = (new DateTimeImmutable($task['due_date'], new DateTimeZone('UTC')))->setTimezone($userTimezone);
+                    if ($due >= $firstDayOfMonth && $due->format('Y-m-d') <= $lastDayOfMonth->format('Y-m-d')) {
+                        $byDay[$due->format('Y-m-d')][] = [$task, $due->getTimestamp() - $now->getTimestamp()];
+                    }
+                }
                 $currentDate = clone $startDayOfWeek;
                 while ($currentDate <= $endDayOfWeek) {
                     if ($currentDate > $lastDayOfMonth && (int) $currentDate->format('w') === 0) {
@@ -28,18 +35,11 @@
                             echo '<div class="' . $dateClass . '">' . $currentDate->format('j') . '</div>';
                         }
                         echo '<div class="tasks">';
-                        foreach ($tasks as $task) {
-                            $dueDate = new DateTime($task['due_date'], new DateTimeZone('UTC'));
-                            $dueDate->setTimezone($userTimezone);
-                            if ($dueDate->format('Y-m-d') !== $currentDate->format('Y-m-d')) {
-                                continue;
-                            }
-                            $interval = $now->diff($dueDate);
-                            $minutesToDue = (int) $interval->days * 1440 + (int) $interval->h * 60 + (int) $interval->i;
+                        foreach ($byDay[$currentDate->format('Y-m-d')] ?? [] as [$task, $secondsToDue]) {
                             $taskClass = task_urgency_class(
                                 (bool) $task['completed'],
-                                (bool) $interval->invert,
-                                $minutesToDue,
+                                $secondsToDue < 0,
+                                intdiv($secondsToDue, 60),
                                 $urgencyGreen,
                                 $urgencyCritical
                             );

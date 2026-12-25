@@ -27,6 +27,7 @@ final class Mailer
 
             if ($transport === 'smtp') {
                 $mail->isSMTP();
+                $mail->Timeout = max(1, (int) App::config('mail.smtp.timeout', 15));
                 $mail->Host = (string) App::config('mail.smtp.host');
                 $mail->Port = (int) App::config('mail.smtp.port', 587);
                 $username = (string) App::config('mail.smtp.username', '');
@@ -63,7 +64,7 @@ final class Mailer
 
     private static function sendToLog(string $to, string $toName, string $subject, string $body): bool
     {
-        $path = (string) App::config('mail.log_path', APP_ROOT . '/mail.log');
+        $path = (string) App::config('mail.log_path', APP_ROOT . '/var/mail.log');
 
         $entry = sprintf(
             "=== %s ===\nTo: %s <%s>\nSubject: %s\n\n%s\n\n",
@@ -74,6 +75,29 @@ final class Mailer
             $body
         );
 
-        return file_put_contents($path, $entry, FILE_APPEND | LOCK_EX) !== false;
+        $dir = dirname($path);
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+            error_log('[php-todo] Cannot create the mail log directory.');
+            return false;
+        }
+        $mask = umask(0077);
+        try {
+            $file = @fopen($path, 'ab');
+        } finally {
+            umask($mask);
+        }
+        if ($file === false) {
+            error_log('[php-todo] Cannot open the mail log.');
+            return false;
+        }
+        try {
+            if (!flock($file, LOCK_EX) || !@chmod($path, 0600) || fwrite($file, $entry) !== strlen($entry) || !fflush($file)) {
+                error_log('[php-todo] Cannot securely write the mail log.');
+                return false;
+            }
+            return true;
+        } finally {
+            fclose($file);
+        }
     }
 }

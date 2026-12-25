@@ -1,6 +1,6 @@
 <?php
 
-// Router for `php -S localhost:8000 dev-router.php` — mimics the .htaccess
+// Router for `php -S localhost:8000 -t public dev-router.php` — mimics the .htaccess
 // rewrites, which PHP's built-in server does not read. Dev use only; not
 // shipped in releases.
 
