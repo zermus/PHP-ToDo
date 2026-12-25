@@ -1,7 +1,8 @@
 # PHP To-Do Application
 
 A self-hosted to-do list with groups, checklists, rich-text notes, a calendar
-view, and email reminders. Version **0.99**.
+view, and email reminders. Version **1.0-rc2**.
+See the [release notes](releases/release-notes-1.0-rc2.md).
 
 📦 **[Download the latest release](https://github.com/zermus/PHP-ToDo/releases)** — grab the ready-to-install tarball from the Releases page.
 
